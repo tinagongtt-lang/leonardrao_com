@@ -29,24 +29,25 @@ else
 fi
 
 sec ".env / 秘密設定"
+env_get() { grep -m1 "^$1=" .env 2>/dev/null | cut -d= -f2- | tr -d '"'"'" ; }
 if [ -f .env ]; then
-  set -a; . ./.env; set +a
-  [ "${DEBUG:-}" = "False" ] && ok "DEBUG=False" || fail "DEBUG=${DEBUG:-未設定} → 本番は DEBUG=False"
-  if [ -n "${SECRET_KEY:-}" ]; then
-    [ "${#SECRET_KEY}" -ge 40 ] && ok "SECRET_KEY 設定済み（${#SECRET_KEY}文字）" || warn "SECRET_KEY が短い（${#SECRET_KEY}文字）"
-    [ "$SECRET_KEY" = "change-me-in-production" ] && fail "SECRET_KEY がプレースホルダのまま" || true
+  DEBUG_V=$(env_get DEBUG); SECRET_V=$(env_get SECRET_KEY); HOSTS_V=$(env_get ALLOWED_HOSTS); DBPW_V=$(env_get DB_PASSWORD)
+  [ "$DEBUG_V" = "False" ] && ok "DEBUG=False" || fail "DEBUG=${DEBUG_V:-未設定} → 本番は DEBUG=False"
+  if [ -n "$SECRET_V" ]; then
+    [ "$SECRET_V" = "change-me-in-production" ] && fail "SECRET_KEY がプレースホルダのまま" \
+      || { [ "${#SECRET_V}" -ge 40 ] && ok "SECRET_KEY 設定済み（${#SECRET_V}文字）" || warn "SECRET_KEY が短い（${#SECRET_V}文字）"; }
   else
     fail "SECRET_KEY 未設定"
   fi
-  echo "${ALLOWED_HOSTS:-}" | grep -q 'leonardrao.com' && ok "ALLOWED_HOSTS に leonardrao.com" || fail "ALLOWED_HOSTS に leonardrao.com が無い（WS Origin も弾かれる）"
-  [ -n "${DB_PASSWORD:-}" ] && ok "DB_PASSWORD 設定済み" || fail "DB_PASSWORD 未設定"
+  echo "$HOSTS_V" | grep -q 'leonardrao.com' && ok "ALLOWED_HOSTS に leonardrao.com" || fail "ALLOWED_HOSTS に leonardrao.com が無い（WS Origin も弾かれる）"
+  [ -n "$DBPW_V" ] && ok "DB_PASSWORD 設定済み" || fail "DB_PASSWORD 未設定"
 else
   fail ".env が無い"
 fi
 
 sec "データベース"
 $PY manage.py check --database default >/dev/null 2>&1 \
-  && ok "DB 接続 OK (${DB_HOST:-?}:${DB_PORT:-?}/${DB_NAME:-?})" \
+  && ok "DB 接続 OK ($(env_get DB_HOST):$(env_get DB_PORT)/$(env_get DB_NAME))" \
   || fail "DB に接続できない → コンテナ/サービスと .env の DB_HOST/DB_PORT を確認"
 UNAPPLIED=$($PY manage.py showmigrations --plan 2>/dev/null | grep -c '\[ \]' || true)
 [ "${UNAPPLIED:-1}" = "0" ] && ok "マイグレーション適用済み" || fail "未適用マイグレーション ${UNAPPLIED} 件 → python manage.py migrate"
