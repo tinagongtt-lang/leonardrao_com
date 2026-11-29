@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本番環境ヘルスチェック — リポジトリルートで実行: bash scripts/check_prod.sh
+# 生产环境健康检查 — 在仓库根目录执行: bash scripts/check_prod.sh
 set -u
 cd "$(dirname "$0")/.."
 
@@ -12,89 +12,89 @@ sec()  { echo; echo "== $1 =="; }
 PY=".venv/bin/python"
 [ -x "$PY" ] || PY="venv/bin/python"
 
-sec "Git / コード鮮度"
+sec "Git / 代码新鲜度"
 git fetch -q origin 2>/dev/null
 LOCAL=$(git rev-parse HEAD 2>/dev/null)
 REMOTE=$(git rev-parse origin/main 2>/dev/null)
-if [ "$LOCAL" = "$REMOTE" ]; then ok "コードは最新 ($(git rev-parse --short HEAD))"; else fail "origin/main と不一致 (local ${LOCAL:0:7} vs remote ${REMOTE:0:7}) → git pull"; fi
-[ -z "$(git status --porcelain)" ] && ok "作業ツリーはクリーン" || warn "未コミットの変更あり → git status"
+if [ "$LOCAL" = "$REMOTE" ]; then ok "代码已是最新 ($(git rev-parse --short HEAD))"; else fail "与 origin/main 不一致 (local ${LOCAL:0:7} vs remote ${REMOTE:0:7}) → git pull"; fi
+[ -z "$(git status --porcelain)" ] && ok "工作区干净" || warn "有未提交改动 → git status"
 
-sec "Python / 依存"
+sec "Python / 依赖"
 if [ -x "$PY" ]; then
   V=$($PY -V 2>&1)
-  echo "$V" | grep -q '3\.12' && ok "$PY は $V" || fail "venv の Python が $V（想定: 3.12.x）→ venv リンク確認"
-  $PY -c "import django" 2>/dev/null && ok "django import OK ($($PY -c 'import django;print(django.__version__)' 2>/dev/null))" || fail "django が import できない → venv 再構築"
+  echo "$V" | grep -q '3\.12' && ok "$PY 是 $V" || fail "venv 的 Python 是 $V（预期 3.12.x）→ 检查 venv 软链"
+  $PY -c "import django" 2>/dev/null && ok "django 导入正常 ($($PY -c 'import django;print(django.__version__)' 2>/dev/null))" || fail "无法 import django → 重建 venv"
 else
-  fail "$PY が見つからない（venv が無い）"
+  fail "$PY 不存在（venv 缺失）"
 fi
 
-sec ".env / 秘密設定"
 env_get() { grep -m1 "^$1=" .env 2>/dev/null | cut -d= -f2- | tr -d '"'"'" ; }
+
+sec ".env / 敏感配置"
 if [ -f .env ]; then
   DEBUG_V=$(env_get DEBUG); SECRET_V=$(env_get SECRET_KEY); HOSTS_V=$(env_get ALLOWED_HOSTS); DBPW_V=$(env_get DB_PASSWORD)
-  [ "$DEBUG_V" = "False" ] && ok "DEBUG=False" || fail "DEBUG=${DEBUG_V:-未設定} → 本番は DEBUG=False"
+  [ "$DEBUG_V" = "False" ] && ok "DEBUG=False" || fail "DEBUG=${DEBUG_V:-未设置} → 生产应为 False"
   if [ -n "$SECRET_V" ]; then
-    [ "$SECRET_V" = "change-me-in-production" ] && fail "SECRET_KEY がプレースホルダのまま" \
-      || { [ "${#SECRET_V}" -ge 40 ] && ok "SECRET_KEY 設定済み（${#SECRET_V}文字）" || warn "SECRET_KEY が短い（${#SECRET_V}文字）"; }
+    [ "$SECRET_V" = "change-me-in-production" ] && fail "SECRET_KEY 还是占位符" \
+      || { [ "${#SECRET_V}" -ge 40 ] && ok "SECRET_KEY 已设置（${#SECRET_V} 字符）" || warn "SECRET_KEY 偏短（${#SECRET_V} 字符）"; }
   else
-    fail "SECRET_KEY 未設定"
+    fail "SECRET_KEY 未设置"
   fi
-  echo "$HOSTS_V" | grep -q 'leonardrao.com' && ok "ALLOWED_HOSTS に leonardrao.com" || fail "ALLOWED_HOSTS に leonardrao.com が無い（WS Origin も弾かれる）"
-  [ -n "$DBPW_V" ] && ok "DB_PASSWORD 設定済み" || fail "DB_PASSWORD 未設定"
+  echo "$HOSTS_V" | grep -q 'leonardrao.com' && ok "ALLOWED_HOSTS 含 leonardrao.com" || fail "ALLOWED_HOSTS 缺 leonardrao.com（WS Origin 也会被拒）"
+  [ -n "$DBPW_V" ] && ok "DB_PASSWORD 已设置" || fail "DB_PASSWORD 未设置"
 else
-  fail ".env が無い"
+  fail ".env 不存在"
 fi
 
-sec "データベース"
+sec "数据库"
 $PY manage.py check --database default >/dev/null 2>&1 \
-  && ok "DB 接続 OK ($(env_get DB_HOST):$(env_get DB_PORT)/$(env_get DB_NAME))" \
-  || fail "DB に接続できない → コンテナ/サービスと .env の DB_HOST/DB_PORT を確認"
+  && ok "DB 连接正常 ($(env_get DB_HOST):$(env_get DB_PORT)/$(env_get DB_NAME))" \
+  || fail "连不上数据库 → 检查容器/服务与 .env 的 DB_HOST/DB_PORT"
 UNAPPLIED=$($PY manage.py showmigrations --plan 2>/dev/null | grep -c '\[ \]' || true)
-[ "${UNAPPLIED:-1}" = "0" ] && ok "マイグレーション適用済み" || fail "未適用マイグレーション ${UNAPPLIED} 件 → python manage.py migrate"
+[ "${UNAPPLIED:-1}" = "0" ] && ok "迁移全部已应用" || fail "有 ${UNAPPLIED} 个未应用迁移 → python manage.py migrate"
 
-sec "静的ファイル / 翻訳"
-[ -f staticfiles/css/output.css ] && ok "staticfiles/output.css あり" || fail "staticfiles が無い → collectstatic"
-NEWER=$(find static -newer staticfiles/css/output.css -name '*.css' -o -newer staticfiles/css/output.css -name '*.js' 2>/dev/null | head -1)
-[ -z "${NEWER:-}" ] && ok "staticfiles は最新" || warn "staticfiles が古いかも → collectstatic（$NEWER）"
-ls locale/*/LC_MESSAGES/django.mo >/dev/null 2>&1 && ok ".mo 翻訳ファイルあり" || warn ".mo が無い → python manage.py compilemessages"
+sec "静态文件 / 翻译"
+[ -f staticfiles/css/output.css ] && ok "staticfiles/output.css 存在" || fail "staticfiles 缺失 → collectstatic"
+NEWER=$(find static -newer staticfiles/css/output.css \( -name '*.css' -o -name '*.js' \) 2>/dev/null | head -1)
+[ -z "${NEWER:-}" ] && ok "staticfiles 为最新" || warn "staticfiles 可能过期 → collectstatic（$NEWER）"
+ls locale/*/LC_MESSAGES/django.mo >/dev/null 2>&1 && ok ".mo 翻译文件已编译" || warn ".mo 缺失 → python manage.py compilemessages"
 
-sec "プロセス / ポート"
-pgrep -f 'daphne|runserver|gunicorn' >/dev/null && ok "Django プロセス稼働中: $(pgrep -af 'daphne|runserver|gunicorn' | head -1 | cut -c1-60)" || fail "Django プロセスが無い"
+sec "进程 / 端口"
+pgrep -f 'daphne|runserver|gunicorn' >/dev/null && ok "Django 进程运行中: $(pgrep -af 'daphne|runserver|gunicorn' | head -1 | cut -c1-60)" || fail "没有 Django 进程"
 for p in 8000 8100; do
-  ss -tln 2>/dev/null | grep -q ":$p " && echo "   → :$p LISTEN" || true
+  ss -tln 2>/dev/null | grep -q ":$p " && echo "   → :$p 监听中" || true
 done
-pgrep -f daphne >/dev/null && ok "daphne（WS対応）稼働" || warn "daphne が見つからない — WS が動かない可能性（gunicorn 単体ならWS不通）"
+pgrep -f daphne >/dev/null && ok "daphne（支持 WS）运行中" || warn "未发现 daphne — WS 可能不通（gunicorn 单独跑不支持 WS）"
 
-sec "エンドポイント（ローカルから直打ち）"
-PORT_CANDIDATES="8100 8000"
+sec "端点（本机直测）"
 P=""
-for p in $PORT_CANDIDATES; do ss -tln 2>/dev/null | grep -q ":$p " && P=$p && break; done
+for p in 8100 8000; do ss -tln 2>/dev/null | grep -q ":$p " && P=$p && break; done
 if [ -n "$P" ]; then
-  echo "   → :$P で確認"
-  curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$P/" | grep -qE '200|302' && ok "GET / → 200/302" || fail "GET / が応答しない"
+  echo "   → 通过 :$P 检查"
+  curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$P/" | grep -qE '200|302' && ok "GET / → 200/302" || fail "GET / 无响应"
   CODE=$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$P/ws/sandbox/")
-  [ "$CODE" = "404" ] && fail "WS /ws/sandbox/ が 404（ルーティング未到達 or 旧コード）" || ok "WS /ws/sandbox/ 応答あり (HTTP $CODE = 端点は存在)"
+  [ "$CODE" = "404" ] && fail "WS /ws/sandbox/ 返回 404（路由未到或旧代码）" || ok "WS /ws/sandbox/ 有响应 (HTTP $CODE = 端点存在)"
 else
-  warn "ローカルポートが見つからない（8100/8000 どちらも無し）"
+  warn "本地端口未找到（8100/8000 都没有）"
 fi
 
-sec "外部から"
+sec "公网可达性"
 curl -s -o /dev/null -w '%{http_code}' --max-time 8 'https://leonardrao.com/' | grep -q 200 \
-  && ok "https://leonardrao.com → 200" || warn "外部から 200 以外（自分の NW/キャッシュ確認も）"
+  && ok "https://leonardrao.com → 200" || warn "公网未返回 200（也可能是本机网络/缓存问题）"
 curl -s -o /dev/null -w '%{http_code}' --max-time 8 'https://leonardrao.com/static/css/output.css' | grep -q 200 \
-  && ok "静的ファイル 200" || fail "静的ファイルが 200 以外 → collectstatic / nginx alias 確認"
+  && ok "静态文件 200" || fail "静态文件非 200 → collectstatic / nginx alias"
 curl -s -o /dev/null -w '%{http_code}' --max-time 8 'https://leonardrao.com/static/manifest.json' | grep -q 200 \
-  && ok "manifest.json 200" || warn "manifest.json が 200 以外"
+  && ok "manifest.json 200" || warn "manifest.json 非 200"
 
 sec "nginx"
 if command -v nginx >/dev/null; then
-  nginx -t 2>&1 | grep -q 'syntax is ok' && ok "nginx 設定 OK" || fail "nginx -t エラー"
-  grep -rq 'proxy_pass http://127.0.0.1' /etc/nginx/sites-*enabled* 2>/dev/null && ok "proxy_pass 設定あり" || warn "proxy_pass が見つからない（sites-enabled確認）"
+  nginx -t 2>&1 | grep -q 'syntax is ok' && ok "nginx 配置正常" || fail "nginx -t 报错（可能需要 sudo nginx -t）"
+  grep -rq 'proxy_pass http://127.0.0.1' /etc/nginx/sites-*enabled* 2>/dev/null && ok "proxy_pass 已配置" || warn "未找到 proxy_pass（检查 sites-enabled）"
 else
-  warn "nginx 未検出"
+  warn "未检测到 nginx"
 fi
 
 echo
-echo "== 結果: PASS $PASS / WARN $WARN / FAIL $FAIL =="
-[ "$FAIL" -eq 0 ] && echo "🎉 本番デプロイ OK" || echo "❌ FAIL 項目を先に直す"
+echo "== 结果: PASS $PASS / WARN $WARN / FAIL $FAIL =="
+[ "$FAIL" -eq 0 ] && echo "🎉 生产环境一切正常" || echo "❌ 请先处理 FAIL 项"
 exit $FAIL
