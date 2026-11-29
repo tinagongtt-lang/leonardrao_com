@@ -137,6 +137,7 @@
 const SANDBOX_API_STATE = "{% url 'games:sandbox_state' %}";
 const SANDBOX_API_REGISTER = "{% url 'games:sandbox_register' %}";
 const SANDBOX_API_ACTION = "{% url 'games:sandbox_action' %}";
+const SANDBOX_WS_PATH = "/ws/sandbox/";
 const SANDBOX_CAN_RESET = {% if user.is_superuser %}true{% else %}false{% endif %};
 </script>
 <script>
@@ -621,7 +622,7 @@ async function submitReg() {
     token = res.token;
     localStorage.setItem(STORAGE_KEY, token);
     lastSig = "";
-    await if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+    await sync();
 sync(true);
   }
 }
@@ -638,7 +639,7 @@ async function sendAction(act, params) {
     localStorage.removeItem(STORAGE_KEY);
   }
   lastSig = "";
-  await if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+  await sync();
 sync(true);
 }
 
@@ -651,26 +652,20 @@ async function resetAll() {
   await sendAction("reset_game", {});
 }
 
-async function sync(force) {
-  try {
-    const resp = await fetch(SANDBOX_API_STATE + "?token=" + encodeURIComponent(token), { cache: "no-store" });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    if (!data.ok) return;
-    const sig = JSON.stringify({
-      registered: data.registered,
-      day: data.day,
-      eventSeq: data.eventSeq,
-      me: data.me,
-      enemies: data.enemies,
-      nodes: data.nodes,
-      trails: data.trails
-    });
-    if (force || sig !== lastSig) {
-      lastSig = sig;
-      applyState(data);
-    }
-  } catch (e) {}
+let ws = null;
+function connectWS() {
+  if (ws && ws.readyState <= 1) return;
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  ws = new WebSocket(proto + "//" + location.host + SANDBOX_WS_PATH + "?token=" + encodeURIComponent(token));
+  ws.onmessage = (e) => applyState(JSON.parse(e.data));
+  ws.onclose = () => setTimeout(connectWS, 2000);
+  ws.onerror = () => ws.close();
+}
+
+async function sync() {
+  if (ws && ws.readyState === 1) {
+    ws.send(JSON.stringify({ token }));
+  }
 }
 
 (function bindEvents() {
@@ -708,8 +703,7 @@ async function sync(force) {
 })();
 
 if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
-sync(true);
-setInterval(() => sync(false), 1500);
+connectWS();
 setInterval(() => {
   if (state && state.trails && state.trails.length) render25D();
 }, 60);

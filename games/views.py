@@ -217,6 +217,14 @@ from django.views.decorators.csrf import csrf_exempt
 from . import sandbox
 
 
+def _sandbox_broadcast():
+    from asgiref.sync import async_to_sync
+    from channels.layers import get_channel_layer
+    layer = get_channel_layer()
+    if layer:
+        async_to_sync(layer.group_send)('sandbox_all', {'type': 'sandbox_update'})
+
+
 def sandbox_page(request):
     return render(request, 'games/sandbox.html')
 
@@ -242,6 +250,8 @@ def sandbox_api_register(request):
             str(body.get('country', '')).strip(),
             str(body.get('title', '')).strip(),
         )
+    if ok:
+        _sandbox_broadcast()
     return JsonResponse({'ok': ok, 'token': tok})
 
 
@@ -260,6 +270,7 @@ def sandbox_api_action(request):
         if act == 'reset_game':
             if request.user.is_authenticated and request.user.is_superuser:
                 sandbox.reset_whole_game()
+                _sandbox_broadcast()
                 return JsonResponse({'ok': True, 'reset': True})
             return JsonResponse({'ok': False})
         c = sandbox.tokens.get(tok)
@@ -294,4 +305,5 @@ def sandbox_api_action(request):
                 pass
         elif act == 'next_day':
             sandbox.action_next_day(c)
+        _sandbox_broadcast()
     return JsonResponse({'ok': True})

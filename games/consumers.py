@@ -273,3 +273,38 @@ class GomokuConsumer(WebsocketConsumer):
             'type': 'state',
             'state': gomoku_board_state(self.game, self.key),
         }))
+
+
+class SandboxConsumer(WebsocketConsumer):
+    """诸侯沙盘：连接后按 token 推送个性化全量状态，变化时广播刷新。"""
+
+    GROUP = 'sandbox_all'
+
+    def connect(self):
+        from urllib.parse import parse_qs
+        self.token = parse_qs(self.scope['query_string'].decode()).get('token', [''])[0]
+        async_to_sync(self.channel_layer.group_add)(self.GROUP, self.channel_name)
+        self.accept()
+        self.send_state()
+
+    def disconnect(self, code):
+        async_to_sync(self.channel_layer.group_discard)(self.GROUP, self.channel_name)
+
+    def receive(self, text_data=None, bytes_data=None):
+        # 客户端可发送 {"token": "..."} 更新身份，或 {} 请求刷新
+        try:
+            data = json.loads(text_data or '{}')
+        except json.JSONDecodeError:
+            return
+        if isinstance(data.get('token'), str):
+            self.token = data['token']
+        self.send_state()
+
+    def send_state(self):
+        from . import sandbox
+        with sandbox.lock:
+            payload = sandbox.build_state_payload(self.token)
+        self.send(text_data=json.dumps(payload, ensure_ascii=False))
+
+    def sandbox_update(self, event):
+        self.send_state()
