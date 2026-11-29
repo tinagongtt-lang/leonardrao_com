@@ -22,4 +22,8 @@ urlpatterns = [
     path('gomoku/', views.gomoku_home, name='gomoku'),
     path('gomoku/new/', views.gomoku_new, name='gomoku_new'),
     path('gomoku/<str:code>/', views.gomoku_detail, name='gomoku_detail'),
+    path('sandbox/', views.sandbox_page, name='sandbox'),
+    path('sandbox/api/state/', views.sandbox_api_state, name='sandbox_state'),
+    path('sandbox/api/register/', views.sandbox_api_register, name='sandbox_register'),
+    path('sandbox/api/action/', views.sandbox_api_action, name='sandbox_action'),
 ]

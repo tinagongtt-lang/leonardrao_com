@@ -207,3 +207,91 @@ def gomoku_detail(request, code):
         'game': game,
         'share_url': request.build_absolute_uri(),
     })
+
+
+# ---------- 2.5D 诸侯沙盘 ----------
+
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+
+from . import sandbox
+
+
+def sandbox_page(request):
+    return render(request, 'games/sandbox.html')
+
+
+def sandbox_api_state(request):
+    tok = request.GET.get('token', '')
+    with sandbox.lock:
+        return JsonResponse(sandbox.build_state_payload(tok))
+
+
+@csrf_exempt
+@require_POST
+def sandbox_api_register(request):
+    import json
+    try:
+        body = json.loads(request.body or b'{}')
+    except json.JSONDecodeError:
+        body = {}
+    with sandbox.lock:
+        ok, tok = sandbox.register(
+            str(body.get('name', '')).strip(),
+            str(body.get('guohao', '')).strip(),
+            str(body.get('country', '')).strip(),
+            str(body.get('title', '')).strip(),
+        )
+    return JsonResponse({'ok': ok, 'token': tok})
+
+
+@csrf_exempt
+@require_POST
+def sandbox_api_action(request):
+    import json
+    try:
+        body = json.loads(request.body or b'{}')
+    except json.JSONDecodeError:
+        body = {}
+    tok = str(body.get('token', '')).strip()
+    act = str(body.get('act', '')).strip()
+
+    with sandbox.lock:
+        if act == 'reset_game':
+            if request.user.is_authenticated and request.user.is_superuser:
+                sandbox.reset_whole_game()
+                return JsonResponse({'ok': True, 'reset': True})
+            return JsonResponse({'ok': False})
+        c = sandbox.tokens.get(tok)
+        if not c or c not in sandbox.players:
+            return JsonResponse({'ok': False})
+        if act == 'build_city':
+            sandbox.action_build_city(c, str(body.get('city_name', '')), body.get('x'), body.get('z'))
+        elif act == 'set_capital':
+            sandbox.action_set_capital(c, str(body.get('target_cap', '')))
+        elif act == 'scout':
+            sandbox.action_scout(c, str(body.get('target_c', '')))
+        elif act == 'buy_liang':
+            try:
+                sandbox.action_buy_liang(c, int(body.get('amount', 0)))
+            except (ValueError, TypeError):
+                pass
+        elif act == 'buy_bing':
+            try:
+                sandbox.action_buy_bing(c, int(body.get('amount', 0)))
+            except (ValueError, TypeError):
+                pass
+        elif act == 'attack':
+            try:
+                sandbox.action_attack(
+                    c,
+                    str(body.get('target_c', '')),
+                    str(body.get('target_city', '')),
+                    int(body.get('send_bing', 0)),
+                    int(body.get('send_liang', 0)),
+                )
+            except (ValueError, TypeError):
+                pass
+        elif act == 'next_day':
+            sandbox.action_next_day(c)
+    return JsonResponse({'ok': True})

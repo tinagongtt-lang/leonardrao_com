@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>2.5D 诸侯沙盘</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070b14; color: #f8fafc; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
+  #stage { position: relative; width: 100vw; height: 100vh; }
+  #map25d { width: 100%; height: 100%; display: block; cursor: grab; }
+  #map25d.build-cursor { cursor: crosshair; }
+  #map25d:active { cursor: grabbing; }
+
+  .hud-bar { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: none; z-index: 10; }
+  .hud-group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: auto; background: rgba(15, 23, 42, 0.86); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 12px; padding: 8px 12px; backdrop-filter: blur(6px); }
+  .hud-stat { font-size: 13px; color: #e2e8f0; }
+  .hud-stat b { color: #38bdf8; }
+
+  button { border: none; border-radius: 9px; padding: 7px 12px; font-size: 13px; font-weight: bold; color: #fff; background: #2563eb; cursor: pointer; }
+  button:hover { filter: brightness(1.08); }
+  button.green { background: #16a34a; }
+  button.amber { background: #d97706; }
+  button.purple { background: #7c3aed; }
+  button.red { background: #dc2626; }
+  button.gray { background: #334155; }
+  button.active { outline: 2px solid #38bdf8; }
+
+  .canvas-pop { position: fixed; display: none; background: rgba(15, 23, 42, 0.94); border: 1px solid #38bdf8; border-radius: 12px; padding: 10px 12px; z-index: 20; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55); }
+  .canvas-pop input { background: #090d16; color: #fff; border: 1px solid #475569; border-radius: 8px; padding: 6px 8px; font-size: 13px; width: 120px; }
+  .pop-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .pop-title { font-size: 13px; font-weight: bold; margin-bottom: 6px; color: #f8fafc; }
+
+  .toast-strip { position: fixed; bottom: 12px; left: 12px; max-width: 520px; background: rgba(15, 23, 42, 0.84); border: 1px solid rgba(148, 163, 184, 0.2); border-radius: 10px; padding: 8px 12px; font-size: 12px; color: #cbd5e1; z-index: 10; pointer-events: none; max-height: 92px; overflow: hidden; }
+  .toast-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.5; }
+
+  .reg-overlay { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.86); display: flex; align-items: center; justify-content: center; z-index: 40; }
+  .reg-box { width: 380px; max-width: 92vw; background: #111827; border: 1px solid #334155; border-radius: 14px; padding: 20px; }
+  .reg-field { margin-top: 10px; }
+  .reg-field label { display: block; font-size: 13px; color: #cbd5e1; margin-bottom: 4px; }
+  .reg-field input { width: 100%; background: #090d16; color: #fff; border: 1px solid #475569; border-radius: 8px; padding: 8px 10px; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="map25d"></canvas>
+
+  <div class="hud-bar">
+    <div class="hud-group">
+      <span id="h-country" class="hud-stat"><b>未建国</b></span>
+      <span class="hud-stat">第 <b id="h-day">1</b> 天</span>
+      <span class="hud-stat">行动 <b id="h-ap">20</b></span>
+      <span class="hud-stat">都城 <b id="h-cap">无</b></span>
+      <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
+      <span class="hud-stat">银 <b id="h-gold">100</b></span>
+      <span class="hud-stat">粮 <b id="h-liang">100,000</b></span>
+    </div>
+    <div class="hud-group">
+      <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
+      <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
+      <button type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
+      <button type="button" class="purple" onclick="openScoutPop()">探查</button>
+      <button type="button" class="gray" onclick="sendAction('next_day', {})">结束今天</button>
+      <button type="button" class="red" id="btn-reset" onclick="resetAll()">重置</button>
+      <a href="{% url 'games:index' %}" style="color:#94a3b8;font-size:13px;text-decoration:none;">返回</a>
+    </div>
+  </div>
+
+  <!-- 1. 点沙盘空地建城输入框 -->
+  <div id="pop-build" class="canvas-pop">
+    <div id="pop-build-title" class="pop-title">在此建城</div>
+    <div class="pop-row">
+      <input id="inp-build-name" placeholder="输入城名" />
+      <button type="button" class="green" onclick="confirmBuild()">确认建城</button>
+      <button type="button" class="gray" onclick="hidePops()">取消</button>
+    </div>
+  </div>
+
+  <!-- 2. 点我方城池定都/迁都按钮 -->
+  <div id="pop-own" class="canvas-pop">
+    <div id="pop-own-title" class="pop-title">我方城池</div>
+    <div class="pop-row">
+      <button type="button" class="green" onclick="confirmSetCapital()">设为都城 / 迁都</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 3. 点敌方城池进攻输入框 -->
+  <div id="pop-enemy" class="canvas-pop">
+    <div id="pop-enemy-title" class="pop-title">攻打城池</div>
+    <div class="pop-row">
+      <input id="inp-atk-bing" type="number" min="1" value="3000" placeholder="出兵数" />
+      <input id="inp-atk-liang" type="number" min="1" value="15000" placeholder="粮草数" />
+      <button type="button" class="red" onclick="confirmAttack()">出兵攻打</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 4. 屯粮 / 屯兵输入框 -->
+  <div id="pop-supply" class="canvas-pop">
+    <div id="pop-supply-title" class="pop-title">屯粮</div>
+    <div class="pop-row">
+      <input id="inp-supply-amt" type="number" min="100" value="300" placeholder="输入数量" />
+      <button type="button" class="amber" onclick="confirmSupply()">确认</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 5. 探查别国选择与确认 -->
+  <div id="pop-scout" class="canvas-pop">
+    <div class="pop-title">探查别国（耗 1 银）</div>
+    <div class="pop-row">
+      <button type="button" class="gray" onclick="cycleScoutTarget()">换国家</button>
+      <span id="scout-target-txt" style="font-size:13px;">-</span>
+      <button type="button" class="purple" onclick="confirmScout()">探查</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <div id="toast-strip" class="toast-strip"></div>
+</div>
+
+<div id="reg-overlay" class="reg-overlay">
+  <div class="reg-box">
+    <h3 style="margin:0 0 8px;">建国入场</h3>
+    <div class="reg-field"><label>姓名</label><input id="r-name" value="龙秀祖" /></div>
+    <div class="reg-field"><label>国号</label><input id="r-guohao" value="大秦" /></div>
+    <div class="reg-field"><label>国名</label><input id="r-country" value="秦" /></div>
+    <div class="reg-field"><label>代名</label><input id="r-title" value="亦衡王" /></div>
+    <div style="margin-top:14px;">
+      <button type="button" class="green" style="width:100%;padding:10px;" onclick="submitReg()">进入 2.5D 沙盘</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const SANDBOX_API_STATE = "{% url 'games:sandbox_state' %}";
+const SANDBOX_API_REGISTER = "{% url 'games:sandbox_register' %}";
+const SANDBOX_API_ACTION = "{% url 'games:sandbox_action' %}";
+const SANDBOX_CAN_RESET = {% if user.is_superuser %}true{% else %}false{% endif %};
+</script>
+<script>
+const STORAGE_KEY = "zhuhou_25d_token";
+let token = localStorage.getItem(STORAGE_KEY) || "";
+let state = null;
+let lastSig = "";
+
+let buildMode = false;
+let pendingSpot = null;
+let pickedOwn = null;
+let pickedEnemy = null;
+let supplyKind = "liang";
+let scoutIdx = 0;
+
+let panX = 0, panY = 20;
+let zoom = 1.0;
+let tilt = 0.56;
+let dragging = false, moved = false, lx = 0, ly = 0;
+let cityHitboxes = [];
+
+function hidePops() {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = "none";
+  });
+}
+
+function placePop(popId, x, y) {
+  hidePops();
+  const el = document.getElementById(popId);
+  if (!el) return;
+  const maxX = Math.max(12, window.innerWidth - 360);
+  const maxY = Math.max(70, window.innerHeight - 130);
+  el.style.left = Math.max(12, Math.min(maxX, x)) + "px";
+  el.style.top = Math.max(66, Math.min(maxY, y)) + "px";
+  el.style.display = "block";
+}
+
+function toggleBuildMode() {
+  buildMode = !buildMode;
+  const btn = document.getElementById("btn-build");
+  const cvs = document.getElementById("map25d");
+  btn.classList.toggle("active", buildMode);
+  cvs.classList.toggle("build-cursor", buildMode);
+  if (!buildMode) {
+    pendingSpot = null;
+    hidePops();
+  }
+  render25D();
+}
+
+function openSupplyPop(kind) {
+  supplyKind = kind;
+  const titleEl = document.getElementById("pop-supply-title");
+  const inpEl = document.getElementById("inp-supply-amt");
+  if (kind === "liang") {
+    titleEl.textContent = "屯粮（3两=100斤）";
+    inpEl.step = "100";
+    inpEl.min = "100";
+    inpEl.value = "300";
+  } else {
+    titleEl.textContent = "屯兵（3两=1000兵）";
+    inpEl.step = "1000";
+    inpEl.min = "1000";
+    inpEl.value = "1000";
+  }
+  placePop("pop-supply", window.innerWidth * 0.5 - 140, 74);
+  inpEl.focus();
+}
+
+function confirmSupply() {
+  const amt = parseInt(document.getElementById("inp-supply-amt").value || "0", 10);
+  hidePops();
+  if (supplyKind === "liang") sendAction("buy_liang", { amount: amt });
+  else sendAction("buy_bing", { amount: amt });
+}
+
+function openScoutPop() {
+  const enemies = (state && state.enemies) || [];
+  if (!enemies.length) return;
+  scoutIdx = scoutIdx % enemies.length;
+  document.getElementById("scout-target-txt").textContent = `${enemies[scoutIdx].guohao}·${enemies[scoutIdx].country}`;
+  placePop("pop-scout", window.innerWidth * 0.5 - 140, 74);
+}
+
+function cycleScoutTarget() {
+  const enemies = (state && state.enemies) || [];
+  if (!enemies.length) return;
+  scoutIdx = (scoutIdx + 1) % enemies.length;
+  document.getElementById("scout-target-txt").textContent = `${enemies[scoutIdx].guohao}·${enemies[scoutIdx].country}`;
+}
+
+function confirmScout() {
+  const enemies = (state && state.enemies) || [];
+  if (!enemies.length) return;
+  const target = enemies[scoutIdx % enemies.length].country;
+  hidePops();
+  sendAction("scout", { target_c: target });
+}
+
+function confirmBuild() {
+  if (!pendingSpot) return;
+  const name = document.getElementById("inp-build-name").value.trim();
+  const spot = pendingSpot;
+  pendingSpot = null;
+  document.getElementById("inp-build-name").value = "";
+  hidePops();
+  sendAction("build_city", { city_name: name, x: spot.x, z: spot.z });
+}
+
+function confirmSetCapital() {
+  if (!pickedOwn) return;
+  const city = pickedOwn.city;
+  pickedOwn = null;
+  hidePops();
+  sendAction("set_capital", { target_cap: city });
+}
+
+function confirmAttack() {
+  if (!pickedEnemy) return;
+  const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10);
+  const sl = parseInt(document.getElementById("inp-atk-liang").value || "0", 10);
+  const target = pickedEnemy;
+  pickedEnemy = null;
+  hidePops();
+  sendAction("attack", {
+    target_c: target.country,
+    target_city: target.city,
+    send_bing: sb,
+    send_liang: sl
+  });
+}
+
+function worldTo25D(x, elev, z, w, h) {
+  const scale = 26 * zoom;
+  const cx = w * 0.5 + panX;
+  const cy = h * 0.54 + panY;
+  const sx = cx + (x - z * 0.45) * scale;
+  const sy = cy + (z * tilt - elev) * scale;
+  return { sx, sy, scale };
+}
+
+function screenTo25DGround(sx, sy, w, h) {
+  const scale = 26 * zoom;
+  const cx = w * 0.5 + panX;
+  const cy = h * 0.54 + panY;
+  const dy = (sy - cy) / (scale * tilt);
+  const dx = (sx - cx) / scale + dy * 0.45;
+  return { x: Number(dx.toFixed(2)), z: Number(dy.toFixed(2)) };
+}
+
+function drawCityWallBase(ctx, x, z, baseR, wallH, color, isCapital, w, h) {
+  const segs = 6;
+  const ringTop = [];
+  const ringBot = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const vx = x + Math.cos(a) * baseR;
+    const vz = z + Math.sin(a) * baseR;
+    ringBot.push(worldTo25D(vx, 0, vz, w, h));
+    ringTop.push(worldTo25D(vx, wallH, vz, w, h));
+  }
+
+  const centerY = worldTo25D(x, 0, z, w, h).sy;
+  for (let i = 0; i < segs; i++) {
+    const ni = (i + 1) % segs;
+    const b1 = ringBot[i], b2 = ringBot[ni];
+    const t1 = ringTop[i], t2 = ringTop[ni];
+    if ((b1.sy + b2.sy) * 0.5 >= centerY - 2) {
+      ctx.beginPath();
+      ctx.moveTo(t1.sx, t1.sy);
+      ctx.lineTo(t2.sx, t2.sy);
+      ctx.lineTo(b2.sx, b2.sy);
+      ctx.lineTo(b1.sx, b1.sy);
+      ctx.closePath();
+      ctx.fillStyle = isCapital ? "#78350f" : "#334155";
+      ctx.fill();
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+  }
+
+  ctx.beginPath();
+  for (let i = 0; i < segs; i++) {
+    const pt = ringTop[i];
+    if (i === 0) ctx.moveTo(pt.sx, pt.sy);
+    else ctx.lineTo(pt.sx, pt.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = isCapital ? "#451a03" : "#1e293b";
+  ctx.fill();
+  ctx.strokeStyle = isCapital ? "#facc15" : (color || "#94a3b8");
+  ctx.lineWidth = isCapital ? 2.2 : 1.5;
+  ctx.stroke();
+
+  for (let i = 0; i < segs; i++) {
+    const pt = ringTop[i];
+    ctx.fillStyle = isCapital ? "#facc15" : "#cbd5e1";
+    ctx.fillRect(pt.sx - 2, pt.sy - 3, 4, 3);
+  }
+}
+
+function drawCountryFlag(ctx, x, z, poleBaseElev, poleH, color, isCapital, countryLabel, phase, w, h) {
+  const pStart = worldTo25D(x, poleBaseElev, z, w, h);
+  const pEnd = worldTo25D(x, poleBaseElev + poleH, z, w, h);
+
+  ctx.strokeStyle = "#f8fafc";
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.moveTo(pStart.sx, pStart.sy);
+  ctx.lineTo(pEnd.sx, pEnd.sy);
+  ctx.stroke();
+
+  const wave = Math.sin(phase) * 3.5;
+  const fw = isCapital ? 30 : 24;
+  const fh = isCapital ? 17 : 14;
+  const fx = pEnd.sx;
+  const fy = pEnd.sy;
+
+  ctx.beginPath();
+  ctx.moveTo(fx, fy);
+  ctx.quadraticCurveTo(fx + fw * 0.5, fy - 3 + wave * 0.5, fx + fw, fy + wave);
+  ctx.lineTo(fx + fw, fy + fh + wave);
+  ctx.quadraticCurveTo(fx + fw * 0.5, fy + fh - 3 + wave * 0.5, fx, fy + fh);
+  ctx.closePath();
+  ctx.fillStyle = color || "#3b82f6";
+  ctx.fill();
+  ctx.strokeStyle = isCapital ? "#facc15" : "#ffffff";
+  ctx.lineWidth = isCapital ? 1.8 : 1.1;
+  ctx.stroke();
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(countryLabel, fx + fw * 0.5, fy + fh * 0.5 + wave * 0.4);
+}
+
+// 绘制从我方城池飞向敌方城池的行军连线与箭头
+function drawMarchTrails(ctx, nowSec, w, h) {
+  const trails = (state && state.trails) || [];
+  for (let i = 0; i < trails.length; i++) {
+    const tr = trails[i];
+    const p1 = worldTo25D(tr.fromX, 0.25, tr.fromZ, w, h);
+    const p2 = worldTo25D(tr.toX, 0.25, tr.toZ, w, h);
+    const col = tr.color || "#f97316";
+
+    ctx.save();
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 2.6;
+    ctx.setLineDash([8, 6]);
+    ctx.lineDashOffset = -(nowSec * 28);
+    ctx.beginPath();
+    ctx.moveTo(p1.sx, p1.sy);
+    ctx.lineTo(p2.sx, p2.sy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 终点箭头
+    const ang = Math.atan2(p2.sy - p1.sy, p2.sx - p1.sx);
+    const headLen = 11;
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(p2.sx, p2.sy);
+    ctx.lineTo(p2.sx - headLen * Math.cos(ang - 0.42), p2.sy - headLen * Math.sin(ang - 0.42));
+    ctx.lineTo(p2.sx - headLen * Math.cos(ang + 0.42), p2.sy - headLen * Math.sin(ang + 0.42));
+    ctx.closePath();
+    ctx.fill();
+
+    // 沿行军连线推进的光点
+    const t = ((nowSec * 0.45 + i * 0.27) % 1 + 1) % 1;
+    const mx = p1.sx + (p2.sx - p1.sx) * t;
+    const my = p1.sy + (p2.sy - p1.sy) * t;
+    ctx.beginPath();
+    ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#fde047";
+    ctx.fill();
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+function render25D() {
+  const cvs = document.getElementById("map25d");
+  if (!cvs) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (cvs.width !== Math.floor(w * dpr) || cvs.height !== Math.floor(h * dpr)) {
+    cvs.width = Math.floor(w * dpr);
+    cvs.height = Math.floor(h * dpr);
+  }
+  const ctx = cvs.getContext("2d");
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = "#070b14";
+  ctx.fillRect(0, 0, w, h);
+
+  const rad = 11.2;
+  ctx.beginPath();
+  for (let i = 0; i <= 48; i++) {
+    const a = (i / 48) * Math.PI * 2;
+    const p = worldTo25D(Math.cos(a) * rad, 0, Math.sin(a) * rad, w, h);
+    if (i === 0) ctx.moveTo(p.sx, p.sy);
+    else ctx.lineTo(p.sx, p.sy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = buildMode ? "rgba(14, 116, 144, 0.35)" : "rgba(22, 54, 42, 0.82)";
+  ctx.fill();
+  ctx.strokeStyle = buildMode ? "#22d3ee" : "#38bdf8";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+  ctx.lineWidth = 1;
+  for (let g = -10; g <= 10; g += 2.5) {
+    const a1 = worldTo25D(g, 0, -10, w, h);
+    const a2 = worldTo25D(g, 0, 10, w, h);
+    ctx.beginPath(); ctx.moveTo(a1.sx, a1.sy); ctx.lineTo(a2.sx, a2.sy); ctx.stroke();
+
+    const b1 = worldTo25D(-10, 0, g, w, h);
+    const b2 = worldTo25D(10, 0, g, w, h);
+    ctx.beginPath(); ctx.moveTo(b1.sx, b1.sy); ctx.lineTo(b2.sx, b2.sy); ctx.stroke();
+  }
+
+  const nowSec = performance.now() * 0.004;
+  drawMarchTrails(ctx, nowSec, w, h);
+
+  if (pendingSpot) {
+    const sp = worldTo25D(pendingSpot.x, 0.05, pendingSpot.z, w, h);
+    ctx.beginPath();
+    ctx.arc(sp.sx, sp.sy, 10, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(74, 222, 128, 0.45)";
+    ctx.fill();
+    ctx.strokeStyle = "#4ade80";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  const nodes = [...((state && state.nodes) || [])].sort((a, b) => a.z - b.z);
+  cityHitboxes = [];
+
+  for (let idx = 0; idx < nodes.length; idx++) {
+    const n = nodes[idx];
+    const baseR = n.isCapital ? 1.25 : 0.95;
+    const wallH = n.isCapital ? 0.75 : 0.48;
+    const poleH = n.isCapital ? 1.45 : 1.05;
+
+    drawCityWallBase(ctx, n.x, n.z, baseR, wallH, n.color, n.isCapital, w, h);
+
+    const centerTop = worldTo25D(n.x, wallH, n.z, w, h);
+    const keepTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35), n.z, w, h);
+    const keepR = Math.max(6, (n.isCapital ? 0.48 : 0.34) * centerTop.scale);
+
+    ctx.beginPath();
+    ctx.arc(keepTop.sx, keepTop.sy, keepR, 0, Math.PI * 2);
+    ctx.fillStyle = n.isCapital ? "#facc15" : (n.color || "#3b82f6");
+    ctx.fill();
+    ctx.strokeStyle = "#0f172a";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    drawCountryFlag(
+      ctx, n.x, n.z,
+      wallH + (n.isCapital ? 0.65 : 0.35),
+      poleH,
+      n.color,
+      n.isCapital,
+      n.country,
+      nowSec + idx * 0.9,
+      w, h
+    );
+
+    const flagTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35) + poleH + 0.35, n.z, w, h);
+    const label = `${n.isCapital ? "👑 " : ""}${n.guohao}·${n.country} · ${n.city}`;
+    ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+    const tw = ctx.measureText(label).width + 14;
+    const th = 22;
+    const lx = flagTop.sx - tw / 2;
+    const ly = flagTop.sy - th / 2;
+
+    ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
+    ctx.fillRect(lx, ly, tw, th);
+    ctx.strokeStyle = n.isCapital ? "#facc15" : (n.color || "#60a5fa");
+    ctx.lineWidth = n.isCapital ? 2 : 1;
+    ctx.strokeRect(lx, ly, tw, th);
+
+    ctx.fillStyle = "#ffffff";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, flagTop.sx, ly + th / 2 + 0.5);
+
+    cityHitboxes.push({
+      cx: centerTop.sx,
+      cy: centerTop.sy,
+      r: Math.max(18, baseR * centerTop.scale * 0.85),
+      lx, ly, tw, th,
+      data: n
+    });
+  }
+
+  ctx.restore();
+}
+
+function handleCanvasTap(sx, sy) {
+  if (!state || !state.registered) return;
+  const me = state.me;
+
+  for (let i = cityHitboxes.length - 1; i >= 0; i--) {
+    const hb = cityHitboxes[i];
+    const hitBody = Math.hypot(sx - hb.cx, sy - hb.cy) <= hb.r;
+    const hitTag = sx >= hb.lx && sx <= hb.lx + hb.tw && sy >= hb.ly && sy <= hb.ly + hb.th;
+    if (hitBody || hitTag) {
+      const d = hb.data;
+      if (d.country === me.country) {
+        pickedOwn = d;
+        document.getElementById("pop-own-title").textContent = `我方【${d.city}】${d.isCapital ? "（都城）" : ""}`;
+        placePop("pop-own", sx + 10, sy - 10);
+      } else {
+        pickedEnemy = d;
+        document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}`;
+        placePop("pop-enemy", sx + 10, sy - 10);
+      }
+      return;
+    }
+  }
+
+  if (buildMode) {
+    const gz = screenTo25DGround(sx, sy, window.innerWidth, window.innerHeight);
+    pendingSpot = gz;
+    document.getElementById("pop-build-title").textContent = `建城坐标 (${gz.x}, ${gz.z})`;
+    placePop("pop-build", sx + 10, sy - 10);
+    document.getElementById("inp-build-name").focus();
+    render25D();
+  } else {
+    hidePops();
+  }
+}
+
+function applyState(data) {
+  state = data;
+  const regOverlay = document.getElementById("reg-overlay");
+  if (!data.registered) {
+    regOverlay.style.display = "flex";
+  } else {
+    regOverlay.style.display = "none";
+    const me = data.me;
+    document.getElementById("h-country").innerHTML = `<b>${me.guohao}·${me.country}</b>（${me.title}）`;
+    document.getElementById("h-day").textContent = data.day;
+    document.getElementById("h-ap").textContent = me.ap;
+    document.getElementById("h-cap").textContent = me.capital;
+    document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
+    document.getElementById("h-gold").textContent = Number(me.gold).toLocaleString();
+    document.getElementById("h-liang").textContent = Number(me.liang).toLocaleString();
+  }
+
+  const toast = document.getElementById("toast-strip");
+  const lines = [...(data.logs || [])].reverse().slice(0, 4);
+  toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
+  render25D();
+}
+
+async function submitReg() {
+  const resp = await fetch(SANDBOX_API_REGISTER, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      name: document.getElementById("r-name").value.trim(),
+      guohao: document.getElementById("r-guohao").value.trim(),
+      country: document.getElementById("r-country").value.trim(),
+      title: document.getElementById("r-title").value.trim()
+    })
+  });
+  const res = await resp.json();
+  if (res.ok) {
+    token = res.token;
+    localStorage.setItem(STORAGE_KEY, token);
+    lastSig = "";
+    await if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+sync(true);
+  }
+}
+
+async function sendAction(act, params) {
+  const resp = await fetch(SANDBOX_API_ACTION, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token, act, ...params })
+  });
+  const res = await resp.json();
+  if (res.reset) {
+    token = "";
+    localStorage.removeItem(STORAGE_KEY);
+  }
+  lastSig = "";
+  await if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+sync(true);
+}
+
+async function resetAll() {
+  hidePops();
+  buildMode = false;
+  pendingSpot = null;
+  document.getElementById("btn-build").classList.remove("active");
+  document.getElementById("map25d").classList.remove("build-cursor");
+  await sendAction("reset_game", {});
+}
+
+async function sync(force) {
+  try {
+    const resp = await fetch(SANDBOX_API_STATE + "?token=" + encodeURIComponent(token), { cache: "no-store" });
+    if (!resp.ok) return;
+    const data = await resp.json();
+    if (!data.ok) return;
+    const sig = JSON.stringify({
+      registered: data.registered,
+      day: data.day,
+      eventSeq: data.eventSeq,
+      me: data.me,
+      enemies: data.enemies,
+      nodes: data.nodes,
+      trails: data.trails
+    });
+    if (force || sig !== lastSig) {
+      lastSig = sig;
+      applyState(data);
+    }
+  } catch (e) {}
+}
+
+(function bindEvents() {
+  const cvs = document.getElementById("map25d");
+  cvs.addEventListener("mousedown", (e) => {
+    dragging = true;
+    moved = false;
+    lx = e.clientX;
+    ly = e.clientY;
+  });
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lx;
+    const dy = e.clientY - ly;
+    if (Math.hypot(dx, dy) > 4) moved = true;
+    lx = e.clientX;
+    ly = e.clientY;
+    panX += dx;
+    panY += dy;
+    render25D();
+  });
+  window.addEventListener("mouseup", (e) => {
+    if (!dragging) return;
+    dragging = false;
+    if (!moved && e.target === cvs) {
+      handleCanvasTap(e.clientX, e.clientY);
+    }
+  });
+  cvs.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    zoom = Math.max(0.55, Math.min(2.2, zoom + (e.deltaY < 0 ? 0.1 : -0.1)));
+    render25D();
+  }, { passive: false });
+  window.addEventListener("resize", render25D);
+})();
+
+if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+sync(true);
+setInterval(() => sync(false), 1500);
+setInterval(() => {
+  if (state && state.trails && state.trails.length) render25D();
+}, 60);
+</script>
+</body>
+</html>
