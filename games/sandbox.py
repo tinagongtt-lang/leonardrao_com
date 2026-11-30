@@ -140,6 +140,7 @@ def schedule(kind, country, seconds, data):
         "id": secrets.token_hex(6),
         "kind": kind,
         "country": country,
+        "start": _now(),
         "finish": _now() + seconds,
         "data": data,
     })
@@ -415,7 +416,12 @@ def action_set_capital(country, target_cap):
                       new_pos["z"] - (old_pos["z"] if old_pos else new_pos["z"]))
     secs = max(MOVE_MIN, min(MOVE_MAX, dist * MOVE_PER_UNIT))
     p["ap"] -= 1
-    schedule("move_capital", country, secs, {"target": target_cap})
+    schedule("move_capital", country, secs, {
+        "target": target_cap,
+        "fromX": old_pos["x"] if old_pos else new_pos["x"],
+        "fromZ": old_pos["z"] if old_pos else new_pos["z"],
+        "toX": new_pos["x"], "toZ": new_pos["z"],
+    })
     push_event(f"👑 {p['guohao']}·{country} 开始迁都【{target_cap}】，行程 {dist:.0f} 里，约 {secs:.0f} 秒后完成。", "ALL")
 
 
@@ -506,6 +512,8 @@ def action_attack(country, target_c, target_city, send_bing, send_liang):
     schedule("march", country, secs, {
         "target_c": target_c, "target_city": target_city,
         "send_bing": send_bing, "send_liang": send_liang,
+        "fromX": src_pos["x"], "fromZ": src_pos["z"],
+        "toX": dst_pos["x"], "toZ": dst_pos["z"],
     })
 
     push_event(
@@ -576,6 +584,24 @@ def build_state_payload(tok):
         t for t in march_trails
         if not t.get("dur") or _now() - t.get("start", 0) < t["dur"] + 30
     ]
+    # 进行中的行军/迁都车队：地图上可看到实时位置
+    convoys = []
+    for t in pending:
+        if t["kind"] not in ("march", "move_capital"):
+            continue
+        d = t["data"]
+        info = players.get(t["country"], {})
+        convoys.append({
+            "kind": t["kind"],
+            "country": t["country"],
+            "guohao": info.get("guohao", ""),
+            "color": info.get("color", "#3b82f6"),
+            "fromX": d.get("fromX", 0), "fromZ": d.get("fromZ", 0),
+            "toX": d.get("toX", 0), "toZ": d.get("toZ", 0),
+            "start": t["start"], "dur": t["finish"] - t["start"],
+            "bing": d.get("send_bing"),
+            "targetCity": d.get("target_city") or d.get("target"),
+        })
     c = tokens.get(tok)
     if not tok or not c or c not in players:
         return {
@@ -585,6 +611,7 @@ def build_state_payload(tok):
             "eventSeq": event_seq,
             "nodes": build_scene_nodes(),
             "trails": live_trails,
+            "convoys": convoys,
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
 
@@ -615,6 +642,7 @@ def build_state_payload(tok):
         "enemies": enemies,
         "nodes": build_scene_nodes(),
         "trails": live_trails,
+        "convoys": convoys,
         "pending": [
             {"kind": t["kind"], "eta": max(0, int(t["finish"] - _now())), "data": t["data"]}
             for t in pending if t["country"] == c
