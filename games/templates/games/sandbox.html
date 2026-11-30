@@ -711,24 +711,27 @@ function drawBridges(ctx, w, h) {
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   for (const b of list) {
-    const p = worldTo25D(b.x, 0.12, b.z, w, h);
-    const s = p.scale;
+    // 桥跨按世界单位画（约 2.4 单位 ≈ 48 米），不随屏幕缩放失控
+    const pl = worldTo25D(b.x - 1.2, 0.1, b.z, w, h);
+    const pm = worldTo25D(b.x, 0.55, b.z, w, h);
+    const pr = worldTo25D(b.x + 1.2, 0.1, b.z, w, h);
+    const s = pm.scale;
     // 拱桥桥面
     ctx.beginPath();
-    ctx.moveTo(p.sx - 10 * s, p.sy - 2 * s);
-    ctx.quadraticCurveTo(p.sx, p.sy - 10 * s, p.sx + 10 * s, p.sy - 2 * s);
+    ctx.moveTo(pl.sx, pl.sy);
+    ctx.quadraticCurveTo(pm.sx, pm.sy, pr.sx, pr.sy);
     ctx.strokeStyle = "#92400e";
     ctx.lineWidth = Math.max(2, 3.5 * s);
     ctx.stroke();
     // 桥桩
     ctx.beginPath();
-    ctx.moveTo(p.sx - 8 * s, p.sy - 2 * s); ctx.lineTo(p.sx - 8 * s, p.sy + 4 * s);
-    ctx.moveTo(p.sx + 8 * s, p.sy - 2 * s); ctx.lineTo(p.sx + 8 * s, p.sy + 4 * s);
+    ctx.moveTo(pl.sx, pl.sy); ctx.lineTo(pl.sx, pl.sy + 5 * s);
+    ctx.moveTo(pr.sx, pr.sy); ctx.lineTo(pr.sx, pr.sy + 5 * s);
     ctx.strokeStyle = "#78350f";
     ctx.lineWidth = Math.max(1.4, 2 * s);
     ctx.stroke();
     ctx.fillStyle = "#fde68a";
-    ctx.fillText(b.name || "桥", p.sx, p.sy - 16 * s);
+    ctx.fillText(b.name || "桥", pm.sx, pm.sy - 12 * s);
   }
   ctx.restore();
 }
