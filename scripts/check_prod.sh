@@ -60,11 +60,11 @@ NEWER=$(find static -newer staticfiles/css/output.css \( -name '*.css' -o -name 
 ls locale/*/LC_MESSAGES/django.mo >/dev/null 2>&1 && ok ".mo 翻译文件已编译" || warn ".mo 缺失 → python manage.py compilemessages"
 
 sec "进程 / 端口"
-pgrep -f 'daphne|runserver|gunicorn' >/dev/null && ok "Django 进程运行中: $(pgrep -af 'daphne|runserver|gunicorn' | head -1 | cut -c1-60)" || fail "没有 Django 进程"
+pgrep -f 'daphne|runserver|gunicorn|uvicorn' >/dev/null && ok "Django 进程运行中: $(pgrep -af 'daphne|runserver|gunicorn|uvicorn' | head -1 | cut -c1-60)" || fail "没有 Django 进程"
 for p in 8000 8100; do
   ss -tln 2>/dev/null | grep -q ":$p " && echo "   → :$p 监听中" || true
 done
-pgrep -f daphne >/dev/null && ok "daphne（支持 WS）运行中" || warn "未发现 daphne — WS 可能不通（gunicorn 单独跑不支持 WS）"
+pgrep -af 'daphne|UvicornWorker|runserver' >/dev/null && ok "ASGI 进程运行中（支持 WS）" || warn "未发现 daphne/UvicornWorker — 纯 gunicorn 同步 worker 不支持 WS，ExecStart 需加 -k uvicorn.workers.UvicornWorker 并指向 leonardrao.asgi:application"
 
 sec "端点（本机直测）"
 P=""
