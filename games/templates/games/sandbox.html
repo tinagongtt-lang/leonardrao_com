@@ -639,8 +639,9 @@ function renderTerrainOffscreen(w, h, nodes) {
   terrainCvs.width = Math.floor(W * dpr);
   terrainCvs.height = Math.floor(H * dpr);
   const octx = terrainCvs.getContext("2d");
-  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  // W' 比视口大：worldTo25D 用 W',H' 相当于把画面整体平移 padPx
+  // 关键：用视口 w,h 计算投影（与主画布同一坐标系），离屏只做 padPx 平移，
+  // 否则 worldTo25D 的 cy=h*0.54 会让 Y 偏移变成 1.08*padPx，与 -padPx 回贴错位
+  octx.setTransform(dpr, 0, 0, dpr, padPx * dpr, padPx * dpr);
   const corners = [
     screenTo25DGround(-padPx, -padPx, w, h), screenTo25DGround(w + padPx, -padPx, w, h),
     screenTo25DGround(-padPx, h + padPx, w, h), screenTo25DGround(w + padPx, h + padPx, w, h)
@@ -678,10 +679,10 @@ function renderTerrainOffscreen(w, h, nodes) {
         const r0 = isWater ? -2.5 : e00, r1 = isWater ? -2.5 : e10;
         const r2 = isWater ? -2.5 : e11, r3 = isWater ? -2.5 : e01;
         const shade = 1 + (e00 - e11) * 0.004;
-        const p00 = worldTo25D(x, r0 * ELEV_K, z, W, H);
-        const p10 = worldTo25D(x + step, r1 * ELEV_K, z, W, H);
-        const p11 = worldTo25D(x + step, r2 * ELEV_K, z + step, W, H);
-        const p01 = worldTo25D(x, r3 * ELEV_K, z + step, W, H);
+        const p00 = worldTo25D(x, r0 * ELEV_K, z, w, h);
+        const p10 = worldTo25D(x + step, r1 * ELEV_K, z, w, h);
+        const p11 = worldTo25D(x + step, r2 * ELEV_K, z + step, w, h);
+        const p01 = worldTo25D(x, r3 * ELEV_K, z + step, w, h);
         octx.beginPath();
         octx.moveTo(p00.sx, p00.sy);
         octx.lineTo(p10.sx, p10.sy);
