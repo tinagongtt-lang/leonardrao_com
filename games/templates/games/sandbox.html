@@ -157,6 +157,7 @@ const SANDBOX_API_STATE = "{% url 'games:sandbox_state' %}";
 const SANDBOX_API_REGISTER = "{% url 'games:sandbox_register' %}";
 const SANDBOX_API_ACTION = "{% url 'games:sandbox_action' %}";
 const SANDBOX_WS_PATH = "/ws/sandbox/";
+const SANDBOX_MAP_SEED = {{ map_seed|default:1337 }};
 const SANDBOX_CAN_RESET = {% if user.is_superuser %}true{% else %}false{% endif %};
 </script>
 <script>
@@ -554,6 +555,129 @@ function drawMarchTrails(ctx, nowSec, w, h) {
   }
 }
 
+// ===== 程序化地形：无限地图，值噪声起伏 + 河流/湖泊/小溪 =====
+const ELEV_K = 0.0038; // 米 → 渲染高度单位
+
+function hash2i(ix, iz) {
+  let hh = (ix * 374761393 + iz * 668265263 + (SANDBOX_MAP_SEED | 0)) | 0;
+  hh = Math.imul(hh ^ (hh >>> 13), 1274126177);
+  hh ^= hh >>> 16;
+  return (hh >>> 0) / 4294967296;
+}
+
+function vnoise(x, z) {
+  const ix = Math.floor(x), iz = Math.floor(z);
+  const fx = x - ix, fz = z - iz;
+  const a = hash2i(ix, iz), b = hash2i(ix + 1, iz);
+  const c = hash2i(ix, iz + 1), d = hash2i(ix + 1, iz + 1);
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz);
+  return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz;
+}
+
+function fbm(x, z) {
+  return vnoise(x * 0.045, z * 0.045) * 0.55
+       + vnoise(x * 0.11 + 37, z * 0.11 + 17) * 0.28
+       + vnoise(x * 0.26 + 91, z * 0.26 + 53) * 0.17;
+}
+
+// 海拔（米）：<0 为水面；河流/湖泊来自低洼，小溪是细褶皱谷
+function elevAt(x, z, nodes) {
+  let e = fbm(x, z) * 330 - 55;
+  // 大河：低频褶皱谷，平缓切入
+  const rv = Math.abs(fbm(x * 0.55 + 123, z * 0.55 - 77) - 0.5);
+  if (rv < 0.05) { const t = 1 - rv / 0.05; e = e * (1 - t) + (-30) * t; }
+  // 小溪：更高频的细谷，只切浅水
+  const rv2 = Math.abs(vnoise(x * 0.35 + 55, z * 0.35 + 21) - 0.5);
+  if (rv2 < 0.012 && e > 0) { const t = 1 - rv2 / 0.012; e = e * (1 - t) + (-8) * t; }
+  // 城池附近压平到 ~15 米绿地，避免城沉进山里或水里
+  for (const n of nodes) {
+    const dx = x - n.x, dz = z - n.z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < 20) {
+      const t = Math.min(1, Math.sqrt(d2) / 4.5);
+      const s = t * t * (3 - 2 * t);
+      e = e * s + 15 * (1 - s);
+    }
+  }
+  return e;
+}
+
+// 海拔分带着色：1-100m 绿，100-200m 白绿，200m+ 白；水：低海拔蓝、高海拔冰色
+function terrainColor(e, baseAlt, shade) {
+  let c;
+  if (e < 0) {
+    c = baseAlt < 100 ? [40, 122, 205] : [215, 238, 246];
+  } else if (e < 100) {
+    c = lerpArr([38, 102, 47], [112, 158, 94], e / 100);
+  } else if (e < 200) {
+    c = lerpArr([176, 199, 160], [223, 233, 214], (e - 100) / 100);
+  } else {
+    c = [244, 247, 245];
+  }
+  const f = Math.max(0.7, Math.min(1.3, shade));
+  return `rgb(${Math.min(255, c[0] * f) | 0},${Math.min(255, c[1] * f) | 0},${Math.min(255, c[2] * f) | 0})`;
+}
+
+function lerpArr(a, b, t) {
+  const u = Math.max(0, Math.min(1, t));
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+}
+
+// 水面画在固定低处，陆地按海拔抬高；按 z 升序画保证后前遮挡
+function drawTerrain(ctx, w, h) {
+  const scale = 26 * zoom;
+  const step = Math.max(0.55, 18 / scale);
+  const nodes = (state && state.nodes) || [];
+  const corners = [
+    screenTo25DGround(0, 0, w, h), screenTo25DGround(w, 0, w, h),
+    screenTo25DGround(0, h, w, h), screenTo25DGround(w, h, w, h)
+  ];
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const c of corners) {
+    minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
+    minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
+  }
+  const pad = 16;
+  const x0 = Math.floor((minX - pad) / step) * step;
+  const x1 = maxX + pad;
+  const z0 = Math.floor((minZ - pad) / step) * step;
+  const z1 = maxZ + pad;
+  const cols = Math.ceil((x1 - x0) / step) + 1;
+  if (cols > 400 || (z1 - z0) / step > 400) return; // 缩放太极端时防御
+
+  let prevRow = null;
+  for (let z = z0; z < z1; z += step) {
+    const row = new Array(cols);
+    for (let i = 0; i < cols; i++) row[i] = elevAt(x0 + i * step, z, nodes);
+    if (prevRow) {
+      for (let i = 0; i < cols - 1; i++) {
+        const x = x0 + i * step;
+        const e00 = prevRow[i], e10 = prevRow[i + 1], e01 = row[i], e11 = row[i + 1];
+        const eAvg = (e00 + e10 + e01 + e11) / 4;
+        const isWater = eAvg < 0;
+        const baseAlt = fbm(x + step / 2, z + step / 2) * 330 - 55;
+        const r0 = isWater ? -2.5 : e00, r1 = isWater ? -2.5 : e10;
+        const r2 = isWater ? -2.5 : e11, r3 = isWater ? -2.5 : e01;
+        // 西北光照：用对角高差做明暗
+        const shade = 1 + (e00 - e11) * 0.004;
+        const p00 = worldTo25D(x, r0 * ELEV_K, z, w, h);
+        const p10 = worldTo25D(x + step, r1 * ELEV_K, z, w, h);
+        const p11 = worldTo25D(x + step, r2 * ELEV_K, z + step, w, h);
+        const p01 = worldTo25D(x, r3 * ELEV_K, z + step, w, h);
+        ctx.beginPath();
+        ctx.moveTo(p00.sx, p00.sy);
+        ctx.lineTo(p10.sx, p10.sy);
+        ctx.lineTo(p11.sx, p11.sy);
+        ctx.lineTo(p01.sx, p01.sy);
+        ctx.closePath();
+        ctx.fillStyle = terrainColor(isWater ? -5 : eAvg, baseAlt, shade);
+        ctx.fill();
+      }
+    }
+    prevRow = row;
+  }
+}
+
 function render25D() {
   const cvs = document.getElementById("map25d");
   if (!cvs) return;
@@ -569,41 +693,34 @@ function render25D() {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  ctx.fillStyle = "#070b14";
+  // 背景：夜空渐变
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, "#0b1220");
+  bg.addColorStop(1, "#070b14");
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  const rad = 11.2;
-  ctx.beginPath();
-  for (let i = 0; i <= 48; i++) {
-    const a = (i / 48) * Math.PI * 2;
-    const p = worldTo25D(Math.cos(a) * rad, 0, Math.sin(a) * rad, w, h);
-    if (i === 0) ctx.moveTo(p.sx, p.sy);
-    else ctx.lineTo(p.sx, p.sy);
-  }
-  ctx.closePath();
-  ctx.fillStyle = buildMode ? "rgba(14, 116, 144, 0.35)" : "rgba(22, 54, 42, 0.82)";
-  ctx.fill();
-  ctx.strokeStyle = buildMode ? "#22d3ee" : "#38bdf8";
-  ctx.lineWidth = 2;
-  ctx.stroke();
-
-  ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
-  ctx.lineWidth = 1;
-  for (let g = -10; g <= 10; g += 2.5) {
-    const a1 = worldTo25D(g, 0, -10, w, h);
-    const a2 = worldTo25D(g, 0, 10, w, h);
-    ctx.beginPath(); ctx.moveTo(a1.sx, a1.sy); ctx.lineTo(a2.sx, a2.sy); ctx.stroke();
-
-    const b1 = worldTo25D(-10, 0, g, w, h);
-    const b2 = worldTo25D(10, 0, g, w, h);
-    ctx.beginPath(); ctx.moveTo(b1.sx, b1.sy); ctx.lineTo(b2.sx, b2.sy); ctx.stroke();
+  // 无限程序化地形（山坡/河流/湖泊/小溪），建城模式加青色扫描网格
+  drawTerrain(ctx, w, h);
+  if (buildMode) {
+    ctx.strokeStyle = "rgba(34, 211, 238, 0.25)";
+    ctx.lineWidth = 1;
+    for (let g = -20; g <= 20; g += 2.5) {
+      const a1 = worldTo25D(g, 0, -20, w, h);
+      const a2 = worldTo25D(g, 0, 20, w, h);
+      ctx.beginPath(); ctx.moveTo(a1.sx, a1.sy); ctx.lineTo(a2.sx, a2.sy); ctx.stroke();
+      const b1 = worldTo25D(-20, 0, g, w, h);
+      const b2 = worldTo25D(20, 0, g, w, h);
+      ctx.beginPath(); ctx.moveTo(b1.sx, b1.sy); ctx.lineTo(b2.sx, b2.sy); ctx.stroke();
+    }
   }
 
   const nowSec = performance.now() * 0.004;
   drawMarchTrails(ctx, nowSec, w, h);
 
   if (pendingSpot) {
-    const sp = worldTo25D(pendingSpot.x, 0.05, pendingSpot.z, w, h);
+    const spotE = elevAt(pendingSpot.x, pendingSpot.z, (state && state.nodes) || []);
+    const sp = worldTo25D(pendingSpot.x, spotE * ELEV_K + 0.03, pendingSpot.z, w, h);
     ctx.beginPath();
     ctx.arc(sp.sx, sp.sy, 10, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(74, 222, 128, 0.45)";

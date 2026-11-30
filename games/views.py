@@ -226,12 +226,16 @@ def _sandbox_broadcast():
 
 
 def sandbox_page(request):
-    return render(request, 'games/sandbox.html')
+    with sandbox.lock:
+        sandbox.ensure_loaded()
+        seed = sandbox.map_seed
+    return render(request, 'games/sandbox.html', {'map_seed': seed})
 
 
 def sandbox_api_state(request):
     tok = request.GET.get('token', '')
     with sandbox.lock:
+        sandbox.ensure_loaded()
         return JsonResponse(sandbox.build_state_payload(tok))
 
 
@@ -244,12 +248,15 @@ def sandbox_api_register(request):
     except json.JSONDecodeError:
         body = {}
     with sandbox.lock:
+        sandbox.ensure_loaded()
         ok, tok = sandbox.register(
             str(body.get('name', '')).strip(),
             str(body.get('guohao', '')).strip(),
             str(body.get('country', '')).strip(),
             str(body.get('title', '')).strip(),
         )
+        if ok:
+            sandbox.save_state()
     if ok:
         _sandbox_broadcast()
     return JsonResponse({'ok': ok, 'token': tok})
@@ -267,9 +274,11 @@ def sandbox_api_action(request):
     act = str(body.get('act', '')).strip()
 
     with sandbox.lock:
+        sandbox.ensure_loaded()
         if act == 'reset_game':
             if request.user.is_authenticated and request.user.is_superuser:
                 sandbox.reset_whole_game()
+                sandbox.save_state()
                 _sandbox_broadcast()
                 return JsonResponse({'ok': True, 'reset': True})
             return JsonResponse({'ok': False})
@@ -305,5 +314,6 @@ def sandbox_api_action(request):
                 pass
         elif act == 'next_day':
             sandbox.action_next_day(c)
+        sandbox.save_state()
         _sandbox_broadcast()
     return JsonResponse({'ok': True})

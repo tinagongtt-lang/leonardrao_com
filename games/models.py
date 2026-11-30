@@ -126,3 +126,12 @@ class GomokuGame(models.Model):
 
     def __str__(self):
         return f'{self.code} ({self.get_mode_display()})'
+
+
+class SandboxState(models.Model):
+    """2.5D 沙盘世界状态（单例行），重启不丢失。"""
+    data = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f'SandboxState #{self.pk}'

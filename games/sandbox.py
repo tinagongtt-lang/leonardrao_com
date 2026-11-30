@@ -15,6 +15,55 @@ day = 1
 MAX_PLAYERS = 20
 MAX_FIELD_LEN = 16
 
+map_seed = None
+_loaded = False
+
+
+def ensure_loaded():
+    """首次访问时从 PostgreSQL 恢复世界状态；无存档则生成新地图种子。"""
+    global _loaded, map_seed, event_seq, day
+    if _loaded:
+        return
+    _loaded = True
+    try:
+        from .models import SandboxState
+        row = SandboxState.objects.order_by('id').first()
+        d = row.data if row else {}
+    except Exception:
+        d = {}
+    if d:
+        players.update(d.get('players', {}))
+        tokens.update(d.get('tokens', {}))
+        event_logs.extend(d.get('event_logs', []))
+        march_trails.extend(d.get('march_trails', []))
+        event_seq = d.get('event_seq', 0)
+        day = d.get('day', 1)
+        map_seed = d.get('map_seed')
+    if not map_seed:
+        map_seed = secrets.randbelow(2**31 - 1) + 1
+        save_state()
+
+
+def save_state():
+    """把世界状态（含地图种子）持久化到数据库。"""
+    if not _loaded:
+        return
+    try:
+        from .models import SandboxState
+        row = SandboxState.objects.order_by('id').first() or SandboxState()
+        row.data = {
+            'players': players,
+            'tokens': tokens,
+            'event_logs': event_logs[-300:],
+            'march_trails': march_trails,
+            'event_seq': event_seq,
+            'day': day,
+            'map_seed': map_seed,
+        }
+        row.save()
+    except Exception:
+        pass
+
 DEFAULT_CITY_NAMES = [
     "咸阳", "长安", "洛阳", "金陵", "邯郸", "成都",
     "邺城", "临淄", "宛城", "寿春", "襄阳", "建业",
@@ -161,8 +210,8 @@ def action_build_city(country, city_name, x=None, z=None):
         except (ValueError, TypeError):
             fx, fz = 0.0, 0.0
     r = math.hypot(fx, fz)
-    if r > 10.5 and r > 0:
-        fx, fz = fx / r * 10.5, fz / r * 10.5
+    if r > 60 and r > 0:
+        fx, fz = fx / r * 60, fz / r * 60
 
     p["cities"].append(clean_name)
     alloc_city_pos(country, clean_name, fx, fz)

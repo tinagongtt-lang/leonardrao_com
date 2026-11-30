@@ -303,6 +303,7 @@ class SandboxConsumer(WebsocketConsumer):
     def send_state(self):
         from . import sandbox
         with sandbox.lock:
+            sandbox.ensure_loaded()
             payload = sandbox.build_state_payload(self.token)
         self.send(text_data=json.dumps(payload, ensure_ascii=False))
 
