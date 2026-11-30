@@ -714,10 +714,18 @@ function drawBridges(ctx, w, h) {
     const s = worldTo25D(b.x, 0, b.z, w, h).scale;
     const dir = b.dir || [1, 0];       // 桥向（世界坐标单位向量）
     const span = b.span || 1.4;        // 半跨（世界单位，按真实水宽）
-    const peak = 0.55, base = 0.12;    // 拱顶/两端高度（世界单位）
+    // 两端落在真实河岸海拔上 → 桥随两岸高差自然倾斜
+    const nodes = (state && state.nodes) || [];
+    const eL = Math.max(0.04, elevAt(b.x - dir[0] * span, b.z - dir[1] * span, nodes) * ELEV_K);
+    const eR = Math.max(0.04, elevAt(b.x + dir[0] * span, b.z + dir[1] * span, nodes) * ELEV_K);
+    const peak = Math.max(eL, eR) + 0.45;
+    const elevT = t => {
+      const lin = eL + (eR - eL) * t;              // 两岸间线性坡
+      return lin + (peak - lin) * Math.sin(Math.PI * t); // 坡上起拱
+    };
     const deckAt = t => worldTo25D(
       b.x + dir[0] * (2 * t - 1) * span,
-      base + (peak - base) * Math.sin(Math.PI * t),
+      elevT(t),
       b.z + dir[1] * (2 * t - 1) * span, w, h);
 
     // 水面阴影（按桥向旋转）
@@ -730,9 +738,10 @@ function drawBridges(ctx, w, h) {
     ctx.fillStyle = "rgba(15, 23, 42, 0.18)";
     ctx.fill();
 
-    // 桥墩（两根入水石柱）
+    // 桥墩（两根入水石柱，墩顶对齐该处桥面真实高度）
     for (const off of [-0.65, 0.65]) {
-      const top = worldTo25D(b.x + dir[0] * off * span, 0.34, b.z + dir[1] * off * span, w, h);
+      const tP = (off + 1) / 2;
+      const top = worldTo25D(b.x + dir[0] * off * span, elevT(tP) - 0.12, b.z + dir[1] * off * span, w, h);
       const bot = worldTo25D(b.x + dir[0] * off * span, -0.28, b.z + dir[1] * off * span, w, h);
       ctx.beginPath();
       ctx.moveTo(top.sx, top.sy);
@@ -813,10 +822,10 @@ function drawBridges(ctx, w, h) {
       ctx.fillStyle = "#f59e0b";
       ctx.fill();
     }
-    // 桥头两端踏跺
+    // 桥头两端踏跺（按桥向旋转）
     for (const e of [deckAt(0), deckAt(1)]) {
       ctx.beginPath();
-      ctx.ellipse(e.sx, e.sy + 0.1 * s, 0.3 * s, 0.12 * s, 0, 0, Math.PI * 2);
+      ctx.ellipse(e.sx, e.sy + 0.1 * s, 0.3 * s, 0.12 * s, rot, 0, Math.PI * 2);
       ctx.fillStyle = "#9a3412";
       ctx.fill();
     }
