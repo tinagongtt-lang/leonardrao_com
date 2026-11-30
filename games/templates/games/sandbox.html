@@ -322,11 +322,13 @@ function drawCityWallBase(ctx, x, z, baseR, wallH, color, isCapital, w, h) {
   }
 
   const centerY = worldTo25D(x, 0, z, w, h).sy;
+  let frontIdx = -1, frontY = -Infinity;
   for (let i = 0; i < segs; i++) {
     const ni = (i + 1) % segs;
     const b1 = ringBot[i], b2 = ringBot[ni];
     const t1 = ringTop[i], t2 = ringTop[ni];
-    if ((b1.sy + b2.sy) * 0.5 >= centerY - 2) {
+    const midY = (b1.sy + b2.sy) * 0.5;
+    if (midY >= centerY - 2) {
       ctx.beginPath();
       ctx.moveTo(t1.sx, t1.sy);
       ctx.lineTo(t2.sx, t2.sy);
@@ -338,7 +340,30 @@ function drawCityWallBase(ctx, x, z, baseR, wallH, color, isCapital, w, h) {
       ctx.strokeStyle = "#0f172a";
       ctx.lineWidth = 1.2;
       ctx.stroke();
+      if (midY > frontY) { frontY = midY; frontIdx = i; }
     }
+  }
+
+  // 城门：画在最前面那段墙的正中，拱形门洞
+  if (frontIdx >= 0) {
+    const ni = (frontIdx + 1) % segs;
+    const bx = (ringBot[frontIdx].sx + ringBot[ni].sx) / 2;
+    const by = (ringBot[frontIdx].sy + ringBot[ni].sy) / 2;
+    const tx = (ringTop[frontIdx].sx + ringTop[ni].sx) / 2;
+    const ty = (ringTop[frontIdx].sy + ringTop[ni].sy) / 2;
+    const gw = Math.max(5, Math.abs(ringBot[ni].sx - ringBot[frontIdx].sx) * 0.26);
+    const gTop = ty + (by - ty) * 0.28;
+    ctx.beginPath();
+    ctx.moveTo(bx - gw / 2, by);
+    ctx.lineTo(bx - gw / 2, gTop);
+    ctx.arc(bx, gTop, gw / 2, Math.PI, 0);
+    ctx.lineTo(bx + gw / 2, by);
+    ctx.closePath();
+    ctx.fillStyle = "#0b1220";
+    ctx.fill();
+    ctx.strokeStyle = isCapital ? "#facc15" : "#64748b";
+    ctx.lineWidth = 1;
+    ctx.stroke();
   }
 
   ctx.beginPath();
@@ -359,6 +384,92 @@ function drawCityWallBase(ctx, x, z, baseR, wallH, color, isCapital, w, h) {
     ctx.fillStyle = isCapital ? "#facc15" : "#cbd5e1";
     ctx.fillRect(pt.sx - 2, pt.sy - 3, 4, 3);
   }
+}
+
+// 城池脚下的势力光环（属地颜色），都城加金色外圈
+function drawTerritoryAura(ctx, n, w, h) {
+  const c = worldTo25D(n.x, 0, n.z, w, h);
+  const r = (n.isCapital ? 2.7 : 2.15) * c.scale;
+  const col = n.color || "#3b82f6";
+  const grad = ctx.createRadialGradient(c.sx, c.sy, 0, c.sx, c.sy, r);
+  grad.addColorStop(0, col + "38");
+  grad.addColorStop(0.7, col + "14");
+  grad.addColorStop(1, col + "00");
+  ctx.beginPath();
+  ctx.ellipse(c.sx, c.sy, r, r * 0.52, 0, 0, Math.PI * 2);
+  ctx.fillStyle = grad;
+  ctx.fill();
+  if (n.isCapital) {
+    ctx.beginPath();
+    ctx.ellipse(c.sx, c.sy, r * 0.92, r * 0.48, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(250, 204, 21, 0.4)";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+// 城内小房子：墙体 + 三角屋顶 + 门洞
+function drawHouse(ctx, x, z, size, roofColor, w, h) {
+  const base = worldTo25D(x, 0, z, w, h);
+  const top = worldTo25D(x, 0.2, z, w, h);
+  const s = size * base.scale;
+  ctx.fillStyle = "#5b6b82";
+  ctx.fillRect(base.sx - s, top.sy, s * 2, base.sy - top.sy);
+  ctx.fillStyle = "#42506a";
+  ctx.fillRect(base.sx, top.sy, s, base.sy - top.sy);
+  ctx.beginPath();
+  ctx.moveTo(base.sx - s * 1.25, top.sy);
+  ctx.lineTo(base.sx + s * 1.25, top.sy);
+  ctx.lineTo(base.sx, top.sy - s * 0.95);
+  ctx.closePath();
+  ctx.fillStyle = roofColor;
+  ctx.fill();
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+  ctx.fillStyle = "#0b1220";
+  ctx.fillRect(base.sx - s * 0.18, base.sy - s * 0.55, s * 0.36, s * 0.55);
+}
+
+// 主城楼：梯形塔身 + 尖顶 + 窗洞，代替原来的圆点
+function drawKeep(ctx, n, x, z, wallH, w, h) {
+  const tall = n.isCapital ? 0.72 : 0.48;
+  const pB = worldTo25D(x, wallH, z, w, h);
+  const pT = worldTo25D(x, wallH + tall, z, w, h);
+  const s = Math.max(7, (n.isCapital ? 0.3 : 0.23) * pB.scale);
+
+  ctx.beginPath();
+  ctx.moveTo(pB.sx - s, pB.sy);
+  ctx.lineTo(pB.sx + s, pB.sy);
+  ctx.lineTo(pT.sx + s * 0.7, pT.sy);
+  ctx.lineTo(pT.sx - s * 0.7, pT.sy);
+  ctx.closePath();
+  ctx.fillStyle = n.isCapital ? "#92600b" : "#475569";
+  ctx.fill();
+  ctx.strokeStyle = "#0f172a";
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.moveTo(pT.sx - s * 0.95, pT.sy);
+  ctx.lineTo(pT.sx + s * 0.95, pT.sy);
+  ctx.lineTo(pT.sx, pT.sy - s * 1.1);
+  ctx.closePath();
+  ctx.fillStyle = n.isCapital ? "#facc15" : (n.color || "#3b82f6");
+  ctx.fill();
+  ctx.strokeStyle = "#0f172a";
+  ctx.stroke();
+
+  ctx.fillStyle = "rgba(11, 18, 32, 0.9)";
+  const wy = pT.sy + (pB.sy - pT.sy) * 0.28;
+  ctx.fillRect(pT.sx - s * 0.2, wy, s * 0.4, s * 0.34);
+}
+
+// 根据城名生成确定性的城内布局（同一座城每次渲染位置一致）
+function hashStr(s) {
+  let hsh = 0;
+  for (let i = 0; i < s.length; i++) hsh = (hsh * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(hsh);
 }
 
 function drawCountryFlag(ctx, x, z, poleBaseElev, poleH, color, isCapital, countryLabel, phase, w, h) {
@@ -511,19 +622,20 @@ function render25D() {
     const wallH = n.isCapital ? 0.75 : 0.48;
     const poleH = n.isCapital ? 1.45 : 1.05;
 
+    drawTerritoryAura(ctx, n, w, h);
     drawCityWallBase(ctx, n.x, n.z, baseR, wallH, n.color, n.isCapital, w, h);
 
-    const centerTop = worldTo25D(n.x, wallH, n.z, w, h);
-    const keepTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35), n.z, w, h);
-    const keepR = Math.max(6, (n.isCapital ? 0.48 : 0.34) * centerTop.scale);
+    // 城内小房子：按城名散列出 2-3 座，都城多一座
+    const seed = hashStr(n.city || "城");
+    const houseCount = n.isCapital ? 3 : 2;
+    for (let hi = 0; hi < houseCount; hi++) {
+      const ha = ((seed >> (hi * 5)) % 628) / 100 + hi * 2.1;
+      const hr = baseR * (0.42 + ((seed >> (hi * 3 + 2)) % 30) / 100);
+      drawHouse(ctx, n.x + Math.cos(ha) * hr, n.z + Math.sin(ha) * hr, 0.11, n.color || "#3b82f6", w, h);
+    }
 
-    ctx.beginPath();
-    ctx.arc(keepTop.sx, keepTop.sy, keepR, 0, Math.PI * 2);
-    ctx.fillStyle = n.isCapital ? "#facc15" : (n.color || "#3b82f6");
-    ctx.fill();
-    ctx.strokeStyle = "#0f172a";
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
+    const centerTop = worldTo25D(n.x, wallH, n.z, w, h);
+    drawKeep(ctx, n, n.x, n.z, wallH, w, h);
 
     drawCountryFlag(
       ctx, n.x, n.z,
@@ -538,22 +650,27 @@ function render25D() {
 
     const flagTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35) + poleH + 0.35, n.z, w, h);
     const label = `${n.isCapital ? "👑 " : ""}${n.guohao}·${n.country} · ${n.city}`;
+    const subLabel = `兵 ${Number(n.bing || 0).toLocaleString()}`;
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
-    const tw = ctx.measureText(label).width + 14;
-    const th = 22;
+    const tw = Math.max(ctx.measureText(label).width, ctx.measureText(subLabel).width) + 16;
+    const th = 34;
     const lx = flagTop.sx - tw / 2;
     const ly = flagTop.sy - th / 2;
 
+    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(lx, ly, tw, th, 6); } else { ctx.beginPath(); ctx.rect(lx, ly, tw, th); }
     ctx.fillStyle = "rgba(15, 23, 42, 0.92)";
-    ctx.fillRect(lx, ly, tw, th);
+    ctx.fill();
     ctx.strokeStyle = n.isCapital ? "#facc15" : (n.color || "#60a5fa");
     ctx.lineWidth = n.isCapital ? 2 : 1;
-    ctx.strokeRect(lx, ly, tw, th);
+    ctx.stroke();
 
-    ctx.fillStyle = "#ffffff";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText(label, flagTop.sx, ly + th / 2 + 0.5);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillText(label, flagTop.sx, ly + 10);
+    ctx.font = '11px "Microsoft YaHei", sans-serif';
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillText(subLabel, flagTop.sx, ly + th - 9);
 
     cityHitboxes.push({
       cx: centerTop.sx,
