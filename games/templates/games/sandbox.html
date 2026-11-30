@@ -147,6 +147,15 @@
     </div>
   </div>
 
+  <!-- 3.45 拆除本国的桥 -->
+  <div id="pop-del-bridge" class="canvas-pop">
+    <div id="pop-del-bridge-title" class="pop-title">拆除桥梁</div>
+    <div class="pop-row">
+      <button type="button" class="red" onclick="confirmDestroyBridge()">拆除（1行动点）</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <!-- 3.5 搭桥确认 -->
   <div id="pop-bridge" class="canvas-pop">
     <div id="pop-bridge-title" class="pop-title">在此造桥</div>
@@ -214,6 +223,7 @@ let pendingSpot = null;
 let pickedOwn = null;
 let pickedEnemy = null;
 let pickedConvoy = null;
+let pickedBridge = null;
 let supplyKind = "liang";
 let scoutIdx = 0;
 
@@ -223,9 +233,10 @@ let tilt = 0.56;
 let dragging = false, moved = false, lx = 0, ly = 0;
 let cityHitboxes = [];
 let convoyHitboxes = [];
+let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid"].forEach(id => {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -335,6 +346,14 @@ function confirmRaid() {
   pickedConvoy = null;
   hidePops();
   sendAction("raid", { task_id: id });
+}
+
+function confirmDestroyBridge() {
+  if (!pickedBridge) return;
+  const id = pickedBridge.id;
+  pickedBridge = null;
+  hidePops();
+  sendAction("destroy_bridge", { bridge_id: id });
 }
 
 function confirmBridge() {
@@ -706,6 +725,8 @@ function lerpArr(a, b, t) {
 // 已建桥梁：木拱桥 + 桥名
 function drawBridges(ctx, w, h) {
   const list = (state && state.bridges) || [];
+  const meCountry = state && state.me ? state.me.country : "";
+  bridgeHitboxes = [];
   ctx.save();
   ctx.font = '10px "Microsoft YaHei", sans-serif';
   ctx.textAlign = "center";
@@ -832,6 +853,12 @@ function drawBridges(ctx, w, h) {
 
     ctx.fillStyle = "#fde68a";
     ctx.fillText(b.name || "桥", deckAt(0.5).sx, deckAt(0.5).sy - Math.max(8, 0.8 * s));
+
+    // 本国的桥可点：记录桥面线段命中区供拆除
+    if (b.country === meCountry) {
+      const p0 = deckAt(0), p1 = deckAt(1);
+      bridgeHitboxes.push({ x1: p0.sx, y1: p0.sy, x2: p1.sx, y2: p1.sy, r: Math.max(8, 0.18 * s), data: b });
+    }
   }
   ctx.restore();
 }
@@ -1172,6 +1199,18 @@ function handleCanvasTap(sx, sy) {
       document.getElementById("pop-raid-title").textContent =
         `劫粮 ${hb.data.guohao}·${hb.data.country} 行军部队（兵 ${Number(hb.data.bing).toLocaleString()}）`;
       placePop("pop-raid", sx + 10, sy - 10);
+      return;
+    }
+  }
+
+  // 本国的桥：拆除
+  for (const hb of bridgeHitboxes) {
+    const vx = hb.x2 - hb.x1, vy = hb.y2 - hb.y1;
+    const tt = Math.max(0, Math.min(1, ((sx - hb.x1) * vx + (sy - hb.y1) * vy) / (vx * vx + vy * vy || 1)));
+    if (Math.hypot(sx - (hb.x1 + vx * tt), sy - (hb.y1 + vy * tt)) <= hb.r) {
+      pickedBridge = hb.data;
+      document.getElementById("pop-del-bridge-title").textContent = `拆除【${hb.data.name}】？`;
+      placePop("pop-del-bridge", sx + 10, sy - 10);
       return;
     }
   }

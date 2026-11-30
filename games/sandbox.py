@@ -862,6 +862,24 @@ def action_raid_convoy(country, task_id):
     )
 
 
+def action_destroy_bridge(country, bridge_id):
+    """拆除自己国家的桥。"""
+    p = players[country]
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法拆桥。", country)
+        return
+    br = next((b for b in bridges if b["id"] == bridge_id), None)
+    if not br:
+        push_event("❌ 桥已不存在。", country)
+        return
+    if br["country"] != country:
+        push_event("❌ 只能拆除本国建造的桥。", country)
+        return
+    p["ap"] -= 1
+    bridges.remove(br)
+    push_event(f"🧨 {p['guohao']}·{country} 拆除了【{br['name']}】。", "ALL")
+
+
 def action_next_day(country):
     p = players[country]
     if p.get("eliminated") or p["ready_next"]:

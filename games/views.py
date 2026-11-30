@@ -318,6 +318,8 @@ def sandbox_api_action(request):
                 pass
         elif act == 'raid':
             sandbox.action_raid_convoy(c, str(body.get('task_id', '')))
+        elif act == 'destroy_bridge':
+            sandbox.action_destroy_bridge(c, str(body.get('bridge_id', '')))
         elif act == 'next_day':
             sandbox.action_next_day(c)
         sandbox.save_state()
