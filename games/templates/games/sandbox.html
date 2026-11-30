@@ -716,22 +716,24 @@ function drawBridges(ctx, w, h) {
     const pm = worldTo25D(b.x, 0.55, b.z, w, h);
     const pr = worldTo25D(b.x + 1.2, 0.1, b.z, w, h);
     const s = pm.scale;
-    // 拱桥桥面
+    // 拱桥桥面（线宽也按世界单位缩：约 0.14 单位 ≈ 3 米）
     ctx.beginPath();
     ctx.moveTo(pl.sx, pl.sy);
     ctx.quadraticCurveTo(pm.sx, pm.sy, pr.sx, pr.sy);
     ctx.strokeStyle = "#92400e";
-    ctx.lineWidth = Math.max(2, 3.5 * s);
+    ctx.lineWidth = Math.max(1.5, 0.14 * s);
     ctx.stroke();
-    // 桥桩
+    // 桥桩入水
+    const wl = worldTo25D(b.x - 1.0, -0.3, b.z, w, h);
+    const wr = worldTo25D(b.x + 1.0, -0.3, b.z, w, h);
     ctx.beginPath();
-    ctx.moveTo(pl.sx, pl.sy); ctx.lineTo(pl.sx, pl.sy + 5 * s);
-    ctx.moveTo(pr.sx, pr.sy); ctx.lineTo(pr.sx, pr.sy + 5 * s);
+    ctx.moveTo(wl.sx, wl.sy - 0.4 * s); ctx.lineTo(wl.sx, wl.sy);
+    ctx.moveTo(wr.sx, wr.sy - 0.4 * s); ctx.lineTo(wr.sx, wr.sy);
     ctx.strokeStyle = "#78350f";
-    ctx.lineWidth = Math.max(1.4, 2 * s);
+    ctx.lineWidth = Math.max(1, 0.08 * s);
     ctx.stroke();
     ctx.fillStyle = "#fde68a";
-    ctx.fillText(b.name || "桥", pm.sx, pm.sy - 12 * s);
+    ctx.fillText(b.name || "桥", pm.sx, pm.sy - 0.5 * s);
   }
   ctx.restore();
 }
