@@ -628,7 +628,8 @@ function lerpArr(a, b, t) {
 // 地形渲染进离屏缓存，拖动只是位图平移，缩放/建城时才重绘。
 const CELL = 0.5;
 let terrainCvs = null;
-let terrainPanX = 0, terrainPanY = 0, terrainKey = "";
+let terrainPanX = 0, terrainPanY = 0, terrainKey = "", terrainZoom = 1;
+let lastZoomTs = 0;
 
 function renderTerrainOffscreen(w, h, nodes) {
   const padPx = Math.ceil(Math.max(w, h) * 0.4);
@@ -698,17 +699,31 @@ function renderTerrainOffscreen(w, h, nodes) {
 function drawTerrain(ctx, w, h) {
   const nodes = (state && state.nodes) || [];
   const nodesSig = nodes.length + ":" + nodes.reduce((a, n) => a + n.x * 31 + n.z * 7, 0).toFixed(1);
-  const key = zoom.toFixed(3) + "|" + w + "x" + h + "|" + nodesSig;
+  const key = w + "x" + h + "|" + nodesSig;
   const padPx = Math.ceil(Math.max(w, h) * 0.4);
-  const needRender = !terrainCvs || terrainKey !== key ||
+  const zoomChanged = Math.abs(zoom - terrainZoom) > 0.001;
+  const zoomSettled = zoomChanged && performance.now() - lastZoomTs > 220;
+  const r = zoom / terrainZoom;
+  const needRender = !terrainCvs || terrainKey !== key || zoomSettled || r < 0.5 || r > 2 ||
     Math.abs(panX - terrainPanX) > padPx * 0.5 || Math.abs(panY - terrainPanY) > padPx * 0.5;
   if (needRender) {
     renderTerrainOffscreen(w, h, nodes);
     terrainKey = key;
     terrainPanX = panX;
     terrainPanY = panY;
+    terrainZoom = zoom;
   }
-  ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / (window.devicePixelRatio || 1), terrainCvs.height / (window.devicePixelRatio || 1));
+  // 投影关于焦点 (w/2+panX, h*0.54+panY) 随 zoom 线性缩放：
+  // 手势期间直接用缓存位图做仿射变换，几何完全正确，只是分辨率暂时低
+  const dpr = window.devicePixelRatio || 1;
+  const fx0 = w * 0.5 + terrainPanX, fy0 = h * 0.54 + terrainPanY;
+  const fx1 = w * 0.5 + panX, fy1 = h * 0.54 + panY;
+  ctx.save();
+  ctx.translate(fx1, fy1);
+  ctx.scale(r, r);
+  ctx.translate(-fx0, -fy0);
+  ctx.drawImage(terrainCvs, -padPx, -padPx, terrainCvs.width / dpr, terrainCvs.height / dpr);
+  ctx.restore();
 }
 
 function render25D() {
@@ -983,7 +998,11 @@ async function sync() {
   cvs.addEventListener("wheel", (e) => {
     e.preventDefault();
     zoom = Math.max(0.55, Math.min(2.2, zoom + (e.deltaY < 0 ? 0.1 : -0.1)));
+    lastZoomTs = performance.now();
     render25D();
+    setTimeout(() => {
+      if (performance.now() - lastZoomTs >= 200) render25D();
+    }, 230);
   }, { passive: false });
   window.addEventListener("resize", render25D);
 })();
