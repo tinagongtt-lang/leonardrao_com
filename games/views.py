@@ -288,6 +288,8 @@ def sandbox_api_action(request):
             return JsonResponse({'ok': False})
         if act == 'build_city':
             sandbox.action_build_city(c, str(body.get('city_name', '')), body.get('x'), body.get('z'))
+        elif act == 'build_bridge':
+            sandbox.action_build_bridge(c, body.get('x'), body.get('z'))
         elif act == 'set_capital':
             sandbox.action_set_capital(c, str(body.get('target_cap', '')))
         elif act == 'scout':
@@ -310,6 +312,7 @@ def sandbox_api_action(request):
                     str(body.get('target_city', '')),
                     int(body.get('send_bing', 0)),
                     int(body.get('send_liang', 0)),
+                    use_bridges=bool(body.get('use_bridges', True)),
                 )
             except (ValueError, TypeError):
                 pass

@@ -28,6 +28,7 @@
   button.green { background: linear-gradient(160deg, #22c55e, #15803d); }
   button.amber { background: linear-gradient(160deg, #f59e0b, #b45309); }
   button.purple { background: linear-gradient(160deg, #a855f7, #6d28d9); }
+  button.teal { background: linear-gradient(160deg, #14b8a6, #0f766e); }
   button.red { background: linear-gradient(160deg, #ef4444, #b91c1c); }
   button.gray { background: linear-gradient(160deg, #475569, #334155); }
   button.active { outline: 2px solid #38bdf8; box-shadow: 0 0 14px rgba(56, 189, 248, 0.55); }
@@ -92,6 +93,7 @@
     </div>
     <div class="hud-group">
       <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
+      <button id="btn-bridge" type="button" class="teal" onclick="toggleBridgeMode()">搭桥</button>
       <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
       <button type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
@@ -128,6 +130,20 @@
       <input id="inp-atk-liang" type="number" min="1" value="15000" placeholder="粮草数" />
       <button type="button" class="red" onclick="confirmAttack()">出兵攻打</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+    <div class="pop-row" style="margin-top:6px;">
+      <label style="font-size:12px;color:#cbd5e1;display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <input id="chk-self-bridge" type="checkbox" /> 过河自行搭桥（不走已建桥梁）
+      </label>
+    </div>
+  </div>
+
+  <!-- 3.5 搭桥确认 -->
+  <div id="pop-bridge" class="canvas-pop">
+    <div id="pop-bridge-title" class="pop-title">在此造桥</div>
+    <div class="pop-row">
+      <button type="button" class="teal" onclick="confirmBridge()">确认造桥（30两）</button>
+      <button type="button" class="gray" onclick="hidePops()">取消</button>
     </div>
   </div>
 
@@ -184,6 +200,7 @@ let state = null;
 let lastSig = "";
 
 let buildMode = false;
+let bridgeMode = false;
 let pendingSpot = null;
 let pickedOwn = null;
 let pickedEnemy = null;
@@ -197,7 +214,7 @@ let dragging = false, moved = false, lx = 0, ly = 0;
 let cityHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout"].forEach(id => {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -216,11 +233,26 @@ function placePop(popId, x, y) {
 
 function toggleBuildMode() {
   buildMode = !buildMode;
+  if (buildMode && bridgeMode) toggleBridgeMode();
   const btn = document.getElementById("btn-build");
   const cvs = document.getElementById("map25d");
   btn.classList.toggle("active", buildMode);
   cvs.classList.toggle("build-cursor", buildMode);
   if (!buildMode) {
+    pendingSpot = null;
+    hidePops();
+  }
+  render25D();
+}
+
+function toggleBridgeMode() {
+  bridgeMode = !bridgeMode;
+  if (bridgeMode && buildMode) toggleBuildMode();
+  const btn = document.getElementById("btn-bridge");
+  const cvs = document.getElementById("map25d");
+  btn.classList.toggle("active", bridgeMode);
+  cvs.classList.toggle("build-cursor", bridgeMode);
+  if (!bridgeMode) {
     pendingSpot = null;
     hidePops();
   }
@@ -286,6 +318,14 @@ function confirmBuild() {
   sendAction("build_city", { city_name: name, x: spot.x, z: spot.z });
 }
 
+function confirmBridge() {
+  if (!pendingSpot) return;
+  const spot = pendingSpot;
+  pendingSpot = null;
+  hidePops();
+  sendAction("build_bridge", { x: spot.x, z: spot.z });
+}
+
 function confirmSetCapital() {
   if (!pickedOwn) return;
   const city = pickedOwn.city;
@@ -305,7 +345,8 @@ function confirmAttack() {
     target_c: target.country,
     target_city: target.city,
     send_bing: sb,
-    send_liang: sl
+    send_liang: sl,
+    use_bridges: !document.getElementById("chk-self-bridge").checked
   });
 }
 
@@ -643,15 +684,48 @@ function lerpArr(a, b, t) {
   return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
 }
 
-// 进行中的行军/迁都车队：虚线轨迹 + 实时位置标记
+// 已建桥梁：木拱桥 + 桥名
+function drawBridges(ctx, w, h) {
+  const list = (state && state.bridges) || [];
+  ctx.save();
+  ctx.font = '10px "Microsoft YaHei", sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  for (const b of list) {
+    const p = worldTo25D(b.x, 0.12, b.z, w, h);
+    const s = p.scale;
+    // 拱桥桥面
+    ctx.beginPath();
+    ctx.moveTo(p.sx - 10 * s, p.sy - 2 * s);
+    ctx.quadraticCurveTo(p.sx, p.sy - 10 * s, p.sx + 10 * s, p.sy - 2 * s);
+    ctx.strokeStyle = "#92400e";
+    ctx.lineWidth = Math.max(2, 3.5 * s);
+    ctx.stroke();
+    // 桥桩
+    ctx.beginPath();
+    ctx.moveTo(p.sx - 8 * s, p.sy - 2 * s); ctx.lineTo(p.sx - 8 * s, p.sy + 4 * s);
+    ctx.moveTo(p.sx + 8 * s, p.sy - 2 * s); ctx.lineTo(p.sx + 8 * s, p.sy + 4 * s);
+    ctx.strokeStyle = "#78350f";
+    ctx.lineWidth = Math.max(1.4, 2 * s);
+    ctx.stroke();
+    ctx.fillStyle = "#fde68a";
+    ctx.fillText(b.name || "桥", p.sx, p.sy - 16 * s);
+  }
+  ctx.restore();
+}
+
+// 进行中的行军/迁都车队：虚线轨迹（绕桥走折线）+ 实时位置标记
 function drawConvoys(ctx, w, h) {
   const convoys = (state && state.convoys) || [];
   const nowReal = Date.now() / 1000;
   for (const cv of convoys) {
-    const p1 = worldTo25D(cv.fromX, 0.25, cv.fromZ, w, h);
-    const p2 = worldTo25D(cv.toX, 0.25, cv.toZ, w, h);
     const col = cv.color || "#f97316";
     const prog = cv.dur > 0 ? Math.max(0, Math.min(1, (nowReal - cv.start) / cv.dur)) : 0;
+    // 路径点：起点 → 经由点（桥）→ 终点
+    const pts = [{ x: cv.fromX, z: cv.fromZ }]
+      .concat(cv.via || [])
+      .concat([{ x: cv.toX, z: cv.toZ }]);
+    const spts = pts.map(p => worldTo25D(p.x, 0.25, p.z, w, h));
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -659,15 +733,32 @@ function drawConvoys(ctx, w, h) {
     ctx.setLineDash(cv.kind === "move_capital" ? [4, 5] : [8, 6]);
     ctx.globalAlpha = cv.kind === "move_capital" ? 0.65 : 0.9;
     ctx.beginPath();
-    ctx.moveTo(p1.sx, p1.sy);
-    ctx.lineTo(p2.sx, p2.sy);
+    ctx.moveTo(spts[0].sx, spts[0].sy);
+    for (let i = 1; i < spts.length; i++) ctx.lineTo(spts[i].sx, spts[i].sy);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // 当前位置标记
-    const mx = p1.sx + (p2.sx - p1.sx) * prog;
-    const my = p1.sy + (p2.sy - p1.sy) * prog;
+    // 当前位置：沿路径长度插值（世界坐标，再投影）
+    let tot = 0;
+    const segLen = [];
+    for (let i = 1; i < pts.length; i++) {
+      const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      segLen.push(l);
+      tot += l;
+    }
+    let d = prog * tot, wx = pts[0].x, wz = pts[0].z;
+    for (let i = 0; i < segLen.length; i++) {
+      if (d <= segLen[i] || i === segLen.length - 1) {
+        const t = segLen[i] > 0 ? d / segLen[i] : 0;
+        wx = pts[i].x + (pts[i + 1].x - pts[i].x) * Math.min(1, t);
+        wz = pts[i].z + (pts[i + 1].z - pts[i].z) * Math.min(1, t);
+        break;
+      }
+      d -= segLen[i];
+    }
+    const mp = worldTo25D(wx, 0.25, wz, w, h);
+    const mx = mp.sx, my = mp.sy;
     const icon = cv.kind === "move_capital" ? "👑" : "⚔";
     ctx.beginPath();
     ctx.arc(mx, my, 10, 0, Math.PI * 2);
@@ -820,9 +911,9 @@ function render25D() {
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // 无限程序化地形（山坡/河流/湖泊/小溪），建城模式加青色扫描网格
+  // 无限程序化地形（山坡/河流/湖泊/小溪），建城/搭桥模式加青色扫描网格
   drawTerrain(ctx, w, h);
-  if (buildMode) {
+  if (buildMode || bridgeMode) {
     ctx.strokeStyle = "rgba(34, 211, 238, 0.25)";
     ctx.lineWidth = 1;
     for (let g = -20; g <= 20; g += 2.5) {
@@ -837,6 +928,7 @@ function render25D() {
 
   const nowSec = performance.now() * 0.004;
   drawMarchTrails(ctx, nowSec, w, h);
+  drawBridges(ctx, w, h);
   drawConvoys(ctx, w, h);
 
   if (pendingSpot) {
@@ -970,6 +1062,14 @@ function handleCanvasTap(sx, sy) {
     placePop("pop-build", sx + 10, sy - 10);
     document.getElementById("inp-build-name").focus();
     render25D();
+  } else if (bridgeMode) {
+    const gz = screenTo25DGround(sx, sy, window.innerWidth, window.innerHeight);
+    pendingSpot = gz;
+    const e = elevAt(gz.x, gz.z, (state && state.nodes) || []);
+    document.getElementById("pop-bridge-title").textContent =
+      `造桥坐标 (${gz.x}, ${gz.z})${e < 0 ? " · 水面" : (e < 8 ? " · 水边" : " ⚠ 离水较远")}`;
+    placePop("pop-bridge", sx + 10, sy - 10);
+    render25D();
   } else {
     hidePops();
   }
@@ -1055,8 +1155,11 @@ sync(true);
 async function resetAll() {
   hidePops();
   buildMode = false;
+  bridgeMode = false;
   pendingSpot = null;
   document.getElementById("btn-build").classList.remove("active");
+  const bb = document.getElementById("btn-bridge");
+  if (bb) bb.classList.remove("active");
   document.getElementById("map25d").classList.remove("build-cursor");
   await sendAction("reset_game", {});
 }

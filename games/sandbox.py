@@ -10,6 +10,7 @@ tokens = {}
 event_logs = []
 march_trails = []
 pending = []          # 延迟任务：建城/迁都/行军
+bridges = []          # 桥梁：{id, x, z, country, name}
 event_seq = 0
 day = 1
 
@@ -21,12 +22,172 @@ MARCH_PER_UNIT = 3.0
 MOVE_PER_UNIT = 1.5
 BUILD_BASE = 20
 BUILD_PER_UNIT = 2.0
-MARCH_MIN, MARCH_MAX = 15, 180
-MOVE_MIN, MOVE_MAX = 10, 90
+MARCH_MIN, MARCH_MAX = 15, 300
+MOVE_MIN, MOVE_MAX = 10, 200
 BUILD_MIN, BUILD_MAX = 20, 120
+
+# 地形/桥梁：1 世界单位 = 20 米；<0 米为水域，>=200 米为山地
+METERS_PER_UNIT = 20.0
+WATER_ELEV = 0.0
+MOUNTAIN_ELEV = 200.0
+BRIDGE_NEAR = 100.0      # 过河点 100x100 范围内可用已建桥
+BRIDGE_SEC_PER_M = 0.5   # 逢水搭桥：每米 0.5 秒
+MOUNTAIN_PER_UNIT = 3.0  # 翻山每里额外耗时
+BRIDGE_GOLD = 30         # 提前造桥耗银
+MAX_BRIDGES = 200
 
 map_seed = None
 _loaded = False
+
+
+# ===== 程序化地形（与前端 sandbox.html 同一噪声的 Python 移植）=====
+
+def _i32(v):
+    v &= 0xFFFFFFFF
+    return v - 4294967296 if v >= 2147483648 else v
+
+
+def _hash2i(ix, iz):
+    hh = _i32(ix * 374761393 + iz * 668265263 + _i32(map_seed or 0))
+    hh = _i32((hh ^ ((hh & 0xFFFFFFFF) >> 13)) * 1274126177)
+    hh = _i32(hh ^ ((hh & 0xFFFFFFFF) >> 16))
+    return (hh & 0xFFFFFFFF) / 4294967296.0
+
+
+def _vnoise(x, z):
+    ix, iz = math.floor(x), math.floor(z)
+    fx, fz = x - ix, z - iz
+    a = _hash2i(ix, iz)
+    b = _hash2i(ix + 1, iz)
+    c = _hash2i(ix, iz + 1)
+    d = _hash2i(ix + 1, iz + 1)
+    ux = fx * fx * (3 - 2 * fx)
+    uz = fz * fz * (3 - 2 * fz)
+    return a + (b - a) * ux + (c - a) * uz + (a - b - c + d) * ux * uz
+
+
+def _fbm(x, z):
+    return (_vnoise(x * 0.045, z * 0.045) * 0.55
+            + _vnoise(x * 0.11 + 37, z * 0.11 + 17) * 0.28
+            + _vnoise(x * 0.26 + 91, z * 0.26 + 53) * 0.17)
+
+
+def _flat_points():
+    """城池/在建工地周围地形被压平 — 与前端一致。"""
+    pts = []
+    for info in players.values():
+        pts.extend(info.get("city_positions", {}).values())
+    for t in pending:
+        if t["kind"] == "build_city":
+            pts.append({"x": t["data"]["x"], "z": t["data"]["z"]})
+    return pts
+
+
+def _elev_at(x, z, flat):
+    e = _fbm(x, z) * 330 - 55
+    rv = abs(_fbm(x * 0.55 + 123, z * 0.55 - 77) - 0.5)
+    if rv < 0.05:
+        t = 1 - rv / 0.05
+        e = e * (1 - t) + (-30) * t
+    rv2 = abs(_vnoise(x * 0.35 + 55, z * 0.35 + 21) - 0.5)
+    if rv2 < 0.012 and e > 0:
+        t = 1 - rv2 / 0.012
+        e = e * (1 - t) + (-8) * t
+    for n in flat:
+        dx, dz = x - n["x"], z - n["z"]
+        d2 = dx * dx + dz * dz
+        if d2 < 20:
+            t = min(1.0, math.sqrt(d2) / 4.5)
+            s = t * t * (3 - 2 * t)
+            e = e * s + 15 * (1 - s)
+    return e
+
+
+def _crossings_on_leg(fx, fz, tx, tz, flat):
+    """直线段上的水域/山地穿越段：[{kind, mx, mz, length(单位)}, ...]"""
+    dist = math.hypot(tx - fx, tz - fz)
+    if dist <= 0:
+        return []
+    n = max(8, min(400, int(dist / 0.5)))
+    runs = []
+    cur_kind, i0 = None, 0
+    for i in range(n + 1):
+        t = i / n
+        e = _elev_at(fx + (tx - fx) * t, fz + (tz - fz) * t, flat)
+        kind = "water" if e < WATER_ELEV else ("mountain" if e >= MOUNTAIN_ELEV else None)
+        if kind != cur_kind:
+            if cur_kind:
+                runs.append((cur_kind, i0, i - 1))
+            cur_kind, i0 = kind, i
+    if cur_kind:
+        runs.append((cur_kind, i0, n))
+    out = []
+    for kind, a, b in runs:
+        t0, t1 = a / n, b / n
+        out.append({
+            "kind": kind,
+            "mx": fx + (tx - fx) * (t0 + t1) / 2,
+            "mz": fz + (tz - fz) * (t0 + t1) / 2,
+            "len": dist * (t1 - t0),
+        })
+    return out
+
+
+def _find_bridge(x, z):
+    """过河点 100x100 范围内的最近桥梁。"""
+    best, bd = None, BRIDGE_NEAR
+    for b in bridges:
+        if abs(b["x"] - x) > BRIDGE_NEAR or abs(b["z"] - z) > BRIDGE_NEAR:
+            continue
+        d = math.hypot(b["x"] - x, b["z"] - z)
+        if d <= bd:
+            best, bd = b, d
+    return best
+
+
+def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
+    """分析行军/迁都路线：过河绕行已建桥或现场搭桥，翻山加时。
+
+    返回 {path, dist, bridge_secs, mountain_len, used, built}
+    """
+    flat = _flat_points()
+    segs = _crossings_on_leg(fx, fz, tx, tz, flat)
+    waters = [s for s in segs if s["kind"] == "water"]
+    mountain_len = sum(s["len"] for s in segs if s["kind"] == "mountain")
+    bridge_secs = 0.0
+    used, built = [], []
+
+    # 沿行进方向排列过河点，逐段决定走桥还是搭桥
+    mid_t = lambda s: math.hypot(s["mx"] - fx, s["mz"] - fz)
+    via = []
+    for s in sorted(waters, key=mid_t):
+        br = _find_bridge(s["mx"], s["mz"]) if use_bridges else None
+        if br and br["id"] not in {b["id"] for b in used}:
+            used.append(br)
+            via.append({"x": br["x"], "z": br["z"]})
+        elif not br:
+            bl_m = s["len"] * METERS_PER_UNIT
+            bridge_secs += bl_m * BRIDGE_SEC_PER_M
+            if builder and len(bridges) < MAX_BRIDGES:
+                nb = {
+                    "id": secrets.token_hex(5),
+                    "x": round(s["mx"], 2), "z": round(s["mz"], 2),
+                    "country": builder, "name": "行军桥",
+                }
+                bridges.append(nb)
+                built.append(nb)
+            via.append({"x": round(s["mx"], 2), "z": round(s["mz"], 2)})
+
+    # 经由点折线路径 + 新距离
+    path = [{"x": fx, "z": fz}] + via + [{"x": tx, "z": tz}]
+    dist = 0.0
+    for i in range(1, len(path)):
+        dist += math.hypot(path[i]["x"] - path[i - 1]["x"], path[i]["z"] - path[i - 1]["z"])
+    return {
+        "path": path, "dist": dist,
+        "bridge_secs": bridge_secs, "mountain_len": mountain_len,
+        "used": used, "built": built,
+    }
 
 
 def ensure_loaded():
@@ -47,6 +208,7 @@ def ensure_loaded():
         event_logs.extend(d.get('event_logs', []))
         march_trails.extend(d.get('march_trails', []))
         pending.extend(d.get('pending', []))
+        bridges.extend(d.get('bridges', []))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -69,6 +231,7 @@ def save_state():
             'event_logs': event_logs[-300:],
             'march_trails': march_trails,
             'pending': pending,
+            'bridges': bridges,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -117,12 +280,13 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 
 def reset_whole_game():
-    global players, tokens, event_logs, march_trails, pending, event_seq, day
+    global players, tokens, event_logs, march_trails, pending, bridges, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
     march_trails = []
     pending = []
+    bridges = []
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
@@ -417,20 +581,37 @@ def action_set_capital(country, target_cap):
     if any(t["kind"] == "move_capital" and t["country"] == country for t in pending):
         push_event("❌ 迁都正在进行中。", country)
         return
-    # 迁都时长按旧都→新都距离算
+    # 迁都时长按旧都→新都路线算：过河走桥或搭桥，翻山加时
     old_pos = p["city_positions"].get(p["capital"]) if p["capital"] else None
     new_pos = p["city_positions"].get(target_cap, {"x": 0, "z": 0})
-    dist = math.hypot(new_pos["x"] - (old_pos["x"] if old_pos else new_pos["x"]),
-                      new_pos["z"] - (old_pos["z"] if old_pos else new_pos["z"]))
-    secs = max(MOVE_MIN, min(MOVE_MAX, dist * MOVE_PER_UNIT))
+    fx = old_pos["x"] if old_pos else new_pos["x"]
+    fz = old_pos["z"] if old_pos else new_pos["z"]
+    route = analyze_route(fx, fz, new_pos["x"], new_pos["z"], use_bridges=True, builder=country)
+    secs = route["dist"] * MOVE_PER_UNIT + route["bridge_secs"] + route["mountain_len"] * MOUNTAIN_PER_UNIT
+    secs = max(MOVE_MIN, min(MOVE_MAX, secs))
     p["ap"] -= 1
     schedule("move_capital", country, secs, {
         "target": target_cap,
-        "fromX": old_pos["x"] if old_pos else new_pos["x"],
-        "fromZ": old_pos["z"] if old_pos else new_pos["z"],
+        "fromX": fx, "fromZ": fz,
         "toX": new_pos["x"], "toZ": new_pos["z"],
+        "via": route["path"][1:-1],
     })
-    push_event(f"👑 {p['guohao']}·{country} 开始迁都【{target_cap}】，行程 {dist:.0f} 里，约 {secs:.0f} 秒后完成。", "ALL")
+    extra = _route_note(route)
+    push_event(
+        f"👑 {p['guohao']}·{country} 开始迁都【{target_cap}】，"
+        f"行程 {route['dist']:.0f} 里{extra}，约 {secs:.0f} 秒后完成。", "ALL")
+
+
+def _route_note(route):
+    """行军/迁都战报附加说明：走桥、搭桥、翻山。"""
+    notes = []
+    if route["used"]:
+        notes.append(f"过已建成桥 {len(route['used'])} 座")
+    if route["built"]:
+        notes.append(f"逢水搭桥 {len(route['built'])} 座")
+    if route["mountain_len"] >= 0.5:
+        notes.append(f"翻山 {route['mountain_len']:.0f} 里")
+    return "（" + "，".join(notes) + "）" if notes else ""
 
 
 def action_scout(country, target_c):
@@ -490,7 +671,47 @@ def action_buy_bing(country, amount):
     push_event(f"⚔️ 募得 {amount:,} 兵力（耗 {cost} 两，现有兵 {p['bing']:,}）。", country)
 
 
-def action_attack(country, target_c, target_city, send_bing, send_liang):
+def action_build_bridge(country, x, z):
+    """提前在河流/湖泊上选点造桥。"""
+    p = players[country]
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法造桥。", country)
+        return
+    if p["gold"] < BRIDGE_GOLD:
+        push_event(f"❌ 银两不足，造桥需 {BRIDGE_GOLD} 两。", country)
+        return
+    try:
+        bx, bz = float(x), float(z)
+    except (ValueError, TypeError):
+        push_event("❌ 造桥位置无效。", country)
+        return
+    if math.hypot(bx, bz) > 80:
+        push_event("❌ 造桥位置超出疆域范围。", country)
+        return
+    # 需在河流/湖泊上或紧邻水边
+    flat = _flat_points()
+    near_water = _elev_at(bx, bz, flat) < 8
+    if not near_water:
+        for ang in range(0, 360, 45):
+            r = math.radians(ang)
+            if _elev_at(bx + math.cos(r) * 3, bz + math.sin(r) * 3, flat) < WATER_ELEV:
+                near_water = True
+                break
+    if not near_water:
+        push_event("❌ 需在河流或湖泊上选址造桥。", country)
+        return
+    p["ap"] -= 1
+    p["gold"] -= BRIDGE_GOLD
+    nb = {
+        "id": secrets.token_hex(5),
+        "x": round(bx, 2), "z": round(bz, 2),
+        "country": country, "name": f"{p['guohao']}·桥",
+    }
+    bridges.append(nb)
+    push_event(f"🌉 {p['guohao']}·{country} 建成一座桥（{bx:.0f}, {bz:.0f}），耗 {BRIDGE_GOLD} 两。", "ALL")
+
+
+def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True):
     p = players[country]
     target_c = (target_c or "").strip()
     target_city = (target_city or "").strip()
@@ -512,8 +733,12 @@ def action_attack(country, target_c, target_city, send_bing, send_liang):
     src_pos = alloc_city_pos(country, src_city) if src_city else {"x": 0.0, "z": 0.0}
     dst_pos = dict(alloc_city_pos(target_c, target_city))
 
-    dist = math.hypot(dst_pos["x"] - src_pos["x"], dst_pos["z"] - src_pos["z"])
-    secs = max(MARCH_MIN, min(MARCH_MAX, dist * MARCH_PER_UNIT))
+    route = analyze_route(
+        src_pos["x"], src_pos["z"], dst_pos["x"], dst_pos["z"],
+        use_bridges=use_bridges, builder=country,
+    )
+    secs = route["dist"] * MARCH_PER_UNIT + route["bridge_secs"] + route["mountain_len"] * MOUNTAIN_PER_UNIT
+    secs = max(MARCH_MIN, min(MARCH_MAX, secs))
 
     p["ap"] -= 1
     p["liang"] -= send_liang
@@ -522,11 +747,12 @@ def action_attack(country, target_c, target_city, send_bing, send_liang):
         "send_bing": send_bing, "send_liang": send_liang,
         "fromX": src_pos["x"], "fromZ": src_pos["z"],
         "toX": dst_pos["x"], "toZ": dst_pos["z"],
+        "via": route["path"][1:-1],
     })
 
     push_event(
         f"⚔️ {p['guohao']}·{country} 出兵攻打 {target_c}【{target_city}】，"
-        f"行程 {dist:.0f} 里，约 {secs:.0f} 秒后接战！",
+        f"行程 {route['dist']:.0f} 里{_route_note(route)}，约 {secs:.0f} 秒后接战！",
         "ALL",
     )
     push_march_trail(
@@ -606,6 +832,7 @@ def build_state_payload(tok):
             "color": info.get("color", "#3b82f6"),
             "fromX": d.get("fromX", 0), "fromZ": d.get("fromZ", 0),
             "toX": d.get("toX", 0), "toZ": d.get("toZ", 0),
+            "via": d.get("via", []),
             "start": t["start"], "dur": t["finish"] - t["start"],
             "bing": d.get("send_bing"),
             "targetCity": d.get("target_city") or d.get("target"),
@@ -620,6 +847,7 @@ def build_state_payload(tok):
             "nodes": build_scene_nodes(),
             "trails": live_trails,
             "convoys": convoys,
+            "bridges": bridges,
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
 
@@ -651,6 +879,7 @@ def build_state_payload(tok):
         "nodes": build_scene_nodes(),
         "trails": live_trails,
         "convoys": convoys,
+        "bridges": bridges,
         "pending": [
             {"kind": t["kind"], "eta": max(0, int(t["finish"] - _now())), "data": t["data"]}
             for t in pending if t["country"] == c
