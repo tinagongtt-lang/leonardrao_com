@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>2.5D 诸侯沙盘</title>
 <style>
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #070b14; color: #f8fafc; font-family: "Microsoft YaHei", "PingFang SC", sans-serif; }
   #stage { position: relative; width: 100vw; height: 100vh; }
-  #map25d { width: 100%; height: 100%; display: block; cursor: grab; }
+  #map25d { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
   #map25d.build-cursor { cursor: crosshair; }
   #map25d:active { cursor: grabbing; }
 
@@ -57,6 +57,22 @@
   .reg-field label { display: block; font-size: 12px; color: #94a3b8; margin-bottom: 5px; letter-spacing: 1px; }
   .reg-field input { width: 100%; background: rgba(9, 13, 22, 0.9); color: #fff; border: 1px solid #334155; border-radius: 10px; padding: 9px 12px; font-size: 14px; transition: border-color 0.12s, box-shadow 0.12s; }
   .reg-field input:focus { outline: none; border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18); }
+
+  /* ===== 手机 / 平板适配 ===== */
+  @media (max-width: 900px) {
+    .hud-bar { top: 8px; left: 8px; right: 8px; flex-direction: column; align-items: stretch; gap: 6px; }
+    .hud-group { padding: 6px 8px; gap: 4px; justify-content: center; }
+    .hud-stat { font-size: 12px; padding: 2px 7px; }
+    button { padding: 8px 12px; font-size: 14px; min-height: 36px; }
+    .canvas-pop { padding: 10px 12px; max-width: calc(100vw - 16px); }
+    .canvas-pop input { width: 100px; font-size: 14px; }
+    .toast-strip { left: 8px; right: 8px; max-width: none; bottom: 8px; font-size: 11px; }
+    .reg-box { padding: 20px 18px; }
+  }
+  @media (max-width: 480px) {
+    .hud-stat { font-size: 11px; padding: 2px 5px; }
+    button { padding: 7px 10px; font-size: 13px; min-height: 34px; }
+  }
 </style>
 </head>
 <body>
@@ -997,6 +1013,60 @@ async function sync() {
       if (performance.now() - lastZoomTs >= 200) render25D();
     }, 230);
   }, { passive: false });
+  // 触摸：单指拖动平移、双指捏合缩放、轻点交互
+  let touchMode = 0, tPrev = null, pinchDist = 0, touchMoved = false;
+  cvs.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    if (e.touches.length === 1) {
+      touchMode = 1;
+      touchMoved = false;
+      tPrev = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    } else if (e.touches.length === 2) {
+      touchMode = 2;
+      touchMoved = true;
+      pinchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+    }
+  }, { passive: false });
+  cvs.addEventListener("touchmove", (e) => {
+    e.preventDefault();
+    if (touchMode === 1 && e.touches.length === 1) {
+      const t = e.touches[0];
+      const dx = t.clientX - tPrev.x, dy = t.clientY - tPrev.y;
+      if (Math.hypot(dx, dy) > 6) touchMoved = true;
+      panX += dx;
+      panY += dy;
+      tPrev = { x: t.clientX, y: t.clientY };
+      render25D();
+    } else if (touchMode === 2 && e.touches.length === 2) {
+      const d = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      if (pinchDist > 0 && d > 0) {
+        zoom = Math.max(0.55, Math.min(2.2, zoom * (d / pinchDist)));
+        lastZoomTs = performance.now();
+      }
+      pinchDist = d;
+      render25D();
+    }
+  }, { passive: false });
+  cvs.addEventListener("touchend", (e) => {
+    if (touchMode === 1 && !touchMoved && tPrev) {
+      handleCanvasTap(tPrev.x, tPrev.y);
+    }
+    if (e.touches.length === 0) {
+      touchMode = 0;
+      // 捏合结束 220ms 后重绘清晰地形
+      setTimeout(() => { if (performance.now() - lastZoomTs >= 200) render25D(); }, 230);
+    } else if (e.touches.length === 1) {
+      touchMode = 1;
+      tPrev = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      touchMoved = true;
+    }
+  });
   window.addEventListener("resize", render25D);
 })();
 
