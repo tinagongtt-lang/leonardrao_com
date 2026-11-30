@@ -623,59 +623,88 @@ function lerpArr(a, b, t) {
   return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
 }
 
-// 水面画在固定低处，陆地按海拔抬高；按 z 升序画保证后前遮挡
-function drawTerrain(ctx, w, h) {
-  const scale = 26 * zoom;
-  const step = Math.max(0.55, 18 / scale);
-  const nodes = (state && state.nodes) || [];
+// 水面画在固定低处，陆地按海拔抬高；按 z 升序画保证后前遮挡。
+// 固定 10 米一格（1 世界单位 = 20 米），缩放不会改变分辨率——
+// 地形渲染进离屏缓存，拖动只是位图平移，缩放/建城时才重绘。
+const CELL = 0.5;
+let terrainCvs = null;
+let terrainPanX = 0, terrainPanY = 0, terrainKey = "";
+
+function renderTerrainOffscreen(w, h, nodes) {
+  const padPx = Math.ceil(Math.max(w, h) * 0.4);
+  const W = w + padPx * 2, H = h + padPx * 2;
+  if (!terrainCvs) terrainCvs = document.createElement("canvas");
+  const dpr = window.devicePixelRatio || 1;
+  terrainCvs.width = Math.floor(W * dpr);
+  terrainCvs.height = Math.floor(H * dpr);
+  const octx = terrainCvs.getContext("2d");
+  octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  // W' 比视口大：worldTo25D 用 W',H' 相当于把画面整体平移 padPx
   const corners = [
-    screenTo25DGround(0, 0, w, h), screenTo25DGround(w, 0, w, h),
-    screenTo25DGround(0, h, w, h), screenTo25DGround(w, h, w, h)
+    screenTo25DGround(-padPx, -padPx, w, h), screenTo25DGround(w + padPx, -padPx, w, h),
+    screenTo25DGround(-padPx, h + padPx, w, h), screenTo25DGround(w + padPx, h + padPx, w, h)
   ];
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (const c of corners) {
     minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x);
     minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
   }
-  const pad = 16;
-  const x0 = Math.floor((minX - pad) / step) * step;
+  const pad = 8;
+  const x0 = Math.floor((minX - pad) / CELL) * CELL;
   const x1 = maxX + pad;
-  const z0 = Math.floor((minZ - pad) / step) * step;
+  const z0 = Math.floor((minZ - pad) / CELL) * CELL;
   const z1 = maxZ + pad;
-  const cols = Math.ceil((x1 - x0) / step) + 1;
-  if (cols > 400 || (z1 - z0) / step > 400) return; // 缩放太极端时防御
+  const cols = Math.ceil((x1 - x0) / CELL) + 1;
+  const rows = Math.ceil((z1 - z0) / CELL) + 1;
+  if (cols > 700 || rows > 700) return;
 
   let prevRow = null;
-  for (let z = z0; z < z1; z += step) {
+  for (let r = 0; r < rows; r++) {
+    const z = z0 + r * CELL;
     const row = new Array(cols);
-    for (let i = 0; i < cols; i++) row[i] = elevAt(x0 + i * step, z, nodes);
+    for (let i = 0; i < cols; i++) row[i] = elevAt(x0 + i * CELL, z, nodes);
     if (prevRow) {
       for (let i = 0; i < cols - 1; i++) {
-        const x = x0 + i * step;
+        const x = x0 + i * CELL;
         const e00 = prevRow[i], e10 = prevRow[i + 1], e01 = row[i], e11 = row[i + 1];
         const eAvg = (e00 + e10 + e01 + e11) / 4;
         const isWater = eAvg < 0;
-        const baseAlt = fbm(x + step / 2, z + step / 2) * 330 - 55;
+        const baseAlt = fbm(x + CELL / 2, z + CELL / 2) * 330 - 55;
         const r0 = isWater ? -2.5 : e00, r1 = isWater ? -2.5 : e10;
         const r2 = isWater ? -2.5 : e11, r3 = isWater ? -2.5 : e01;
-        // 西北光照：用对角高差做明暗
         const shade = 1 + (e00 - e11) * 0.004;
-        const p00 = worldTo25D(x, r0 * ELEV_K, z, w, h);
-        const p10 = worldTo25D(x + step, r1 * ELEV_K, z, w, h);
-        const p11 = worldTo25D(x + step, r2 * ELEV_K, z + step, w, h);
-        const p01 = worldTo25D(x, r3 * ELEV_K, z + step, w, h);
-        ctx.beginPath();
-        ctx.moveTo(p00.sx, p00.sy);
-        ctx.lineTo(p10.sx, p10.sy);
-        ctx.lineTo(p11.sx, p11.sy);
-        ctx.lineTo(p01.sx, p01.sy);
-        ctx.closePath();
-        ctx.fillStyle = terrainColor(isWater ? -5 : eAvg, baseAlt, shade);
-        ctx.fill();
+        const p00 = worldTo25D(x, r0 * ELEV_K, z, W, H);
+        const p10 = worldTo25D(x + CELL, r1 * ELEV_K, z, W, H);
+        const p11 = worldTo25D(x + CELL, r2 * ELEV_K, z + CELL, W, H);
+        const p01 = worldTo25D(x, r3 * ELEV_K, z + CELL, W, H);
+        octx.beginPath();
+        octx.moveTo(p00.sx, p00.sy);
+        octx.lineTo(p10.sx, p10.sy);
+        octx.lineTo(p11.sx, p11.sy);
+        octx.lineTo(p01.sx, p01.sy);
+        octx.closePath();
+        octx.fillStyle = terrainColor(isWater ? -5 : eAvg, baseAlt, shade);
+        octx.fill();
       }
     }
     prevRow = row;
   }
+}
+
+function drawTerrain(ctx, w, h) {
+  const nodes = (state && state.nodes) || [];
+  const nodesSig = nodes.length + ":" + nodes.reduce((a, n) => a + n.x * 31 + n.z * 7, 0).toFixed(1);
+  const key = zoom.toFixed(3) + "|" + w + "x" + h + "|" + nodesSig;
+  const padPx = Math.ceil(Math.max(w, h) * 0.4);
+  const needRender = !terrainCvs || terrainKey !== key ||
+    Math.abs(panX - terrainPanX) > padPx * 0.5 || Math.abs(panY - terrainPanY) > padPx * 0.5;
+  if (needRender) {
+    renderTerrainOffscreen(w, h, nodes);
+    terrainKey = key;
+    terrainPanX = panX;
+    terrainPanY = panY;
+  }
+  ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / (window.devicePixelRatio || 1), terrainCvs.height / (window.devicePixelRatio || 1));
 }
 
 function render25D() {
