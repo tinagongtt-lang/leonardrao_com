@@ -625,13 +625,14 @@ function lerpArr(a, b, t) {
 
 // 水面画在固定低处，陆地按海拔抬高；按 z 升序画保证后前遮挡。
 // 固定 10 米一格（1 世界单位 = 20 米），缩放不会改变分辨率——
-// 地形渲染进离屏缓存，拖动只是位图平移，缩放/建城时才重绘。
+// 地形渲染进离屏缓存，拖动只是位图平移；
+// 缩放手势中用 20 米粗格快速重绘（同一函数，几何必然一致），松手后切回 10 米。
 const CELL = 0.5;
 let terrainCvs = null;
 let terrainPanX = 0, terrainPanY = 0, terrainKey = "", terrainZoom = 1;
 let lastZoomTs = 0;
 
-function renderTerrainOffscreen(w, h, nodes) {
+function renderTerrainOffscreen(w, h, nodes, stepMult) {
   const padPx = Math.ceil(Math.max(w, h) * 0.4);
   const W = w + padPx * 2, H = h + padPx * 2;
   if (!terrainCvs) terrainCvs = document.createElement("canvas");
@@ -654,8 +655,8 @@ function renderTerrainOffscreen(w, h, nodes) {
   const pad = 8;
   const x1 = maxX + pad;
   const z1 = maxZ + pad;
-  // 极端缩小时网格数会爆：保持 10 米一格优先，超上限才临时加粗
-  let step = CELL;
+  // 手势中粗格渲染提速；极端缩小网格数爆上限时再临时加粗
+  let step = CELL * stepMult;
   const spanX = x1 - (minX - pad), spanZ = z1 - (minZ - pad);
   step = Math.max(step, Math.ceil(spanX / 620 / CELL) * CELL);
   step = Math.max(step, Math.ceil(spanZ / 620 / CELL) * CELL);
@@ -700,31 +701,22 @@ function renderTerrainOffscreen(w, h, nodes) {
 function drawTerrain(ctx, w, h) {
   const nodes = (state && state.nodes) || [];
   const nodesSig = nodes.length + ":" + nodes.reduce((a, n) => a + n.x * 31 + n.z * 7, 0).toFixed(1);
-  const key = w + "x" + h + "|" + nodesSig;
+  // 手势中（滚轮后 220ms 内）用 2 倍粗格，松手后回 10 米精格
+  const gesture = performance.now() - lastZoomTs <= 220;
+  const stepMult = gesture ? 2 : 1;
+  const key = w + "x" + h + "|" + nodesSig + "|" + stepMult;
   const padPx = Math.ceil(Math.max(w, h) * 0.4);
-  const zoomChanged = Math.abs(zoom - terrainZoom) > 0.001;
-  const zoomSettled = zoomChanged && performance.now() - lastZoomTs > 220;
-  const r = zoom / terrainZoom;
-  const needRender = !terrainCvs || terrainKey !== key || zoomSettled || r < 0.5 || r > 2 ||
+  const needRender = !terrainCvs || terrainKey !== key || zoom !== terrainZoom ||
     Math.abs(panX - terrainPanX) > padPx * 0.5 || Math.abs(panY - terrainPanY) > padPx * 0.5;
   if (needRender) {
-    renderTerrainOffscreen(w, h, nodes);
+    renderTerrainOffscreen(w, h, nodes, stepMult);
     terrainKey = key;
     terrainPanX = panX;
     terrainPanY = panY;
     terrainZoom = zoom;
   }
-  // 投影关于焦点 (w/2+panX, h*0.54+panY) 随 zoom 线性缩放：
-  // 手势期间直接用缓存位图做仿射变换，几何完全正确，只是分辨率暂时低
   const dpr = window.devicePixelRatio || 1;
-  const fx0 = w * 0.5 + terrainPanX, fy0 = h * 0.54 + terrainPanY;
-  const fx1 = w * 0.5 + panX, fy1 = h * 0.54 + panY;
-  ctx.save();
-  ctx.translate(fx1, fy1);
-  ctx.scale(r, r);
-  ctx.translate(-fx0, -fy0);
-  ctx.drawImage(terrainCvs, -padPx, -padPx, terrainCvs.width / dpr, terrainCvs.height / dpr);
-  ctx.restore();
+  ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / dpr, terrainCvs.height / dpr);
 }
 
 function render25D() {
