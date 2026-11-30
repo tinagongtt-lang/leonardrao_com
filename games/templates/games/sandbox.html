@@ -650,33 +650,37 @@ function renderTerrainOffscreen(w, h, nodes) {
     minZ = Math.min(minZ, c.z); maxZ = Math.max(maxZ, c.z);
   }
   const pad = 8;
-  const x0 = Math.floor((minX - pad) / CELL) * CELL;
   const x1 = maxX + pad;
-  const z0 = Math.floor((minZ - pad) / CELL) * CELL;
   const z1 = maxZ + pad;
-  const cols = Math.ceil((x1 - x0) / CELL) + 1;
-  const rows = Math.ceil((z1 - z0) / CELL) + 1;
-  if (cols > 700 || rows > 700) return;
+  // 极端缩小时网格数会爆：保持 10 米一格优先，超上限才临时加粗
+  let step = CELL;
+  const spanX = x1 - (minX - pad), spanZ = z1 - (minZ - pad);
+  step = Math.max(step, Math.ceil(spanX / 620 / CELL) * CELL);
+  step = Math.max(step, Math.ceil(spanZ / 620 / CELL) * CELL);
+  const x0 = Math.floor((minX - pad) / step) * step;
+  const z0 = Math.floor((minZ - pad) / step) * step;
+  const cols = Math.ceil((x1 - x0) / step) + 1;
+  const rows = Math.ceil((z1 - z0) / step) + 1;
 
   let prevRow = null;
   for (let r = 0; r < rows; r++) {
-    const z = z0 + r * CELL;
+    const z = z0 + r * step;
     const row = new Array(cols);
-    for (let i = 0; i < cols; i++) row[i] = elevAt(x0 + i * CELL, z, nodes);
+    for (let i = 0; i < cols; i++) row[i] = elevAt(x0 + i * step, z, nodes);
     if (prevRow) {
       for (let i = 0; i < cols - 1; i++) {
-        const x = x0 + i * CELL;
+        const x = x0 + i * step;
         const e00 = prevRow[i], e10 = prevRow[i + 1], e01 = row[i], e11 = row[i + 1];
         const eAvg = (e00 + e10 + e01 + e11) / 4;
         const isWater = eAvg < 0;
-        const baseAlt = fbm(x + CELL / 2, z + CELL / 2) * 330 - 55;
+        const baseAlt = fbm(x + step / 2, z + step / 2) * 330 - 55;
         const r0 = isWater ? -2.5 : e00, r1 = isWater ? -2.5 : e10;
         const r2 = isWater ? -2.5 : e11, r3 = isWater ? -2.5 : e01;
         const shade = 1 + (e00 - e11) * 0.004;
         const p00 = worldTo25D(x, r0 * ELEV_K, z, W, H);
-        const p10 = worldTo25D(x + CELL, r1 * ELEV_K, z, W, H);
-        const p11 = worldTo25D(x + CELL, r2 * ELEV_K, z + CELL, W, H);
-        const p01 = worldTo25D(x, r3 * ELEV_K, z + CELL, W, H);
+        const p10 = worldTo25D(x + step, r1 * ELEV_K, z, W, H);
+        const p11 = worldTo25D(x + step, r2 * ELEV_K, z + step, W, H);
+        const p01 = worldTo25D(x, r3 * ELEV_K, z + step, W, H);
         octx.beginPath();
         octx.moveTo(p00.sx, p00.sy);
         octx.lineTo(p10.sx, p10.sy);
