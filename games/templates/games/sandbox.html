@@ -88,6 +88,7 @@
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
       <span class="hud-stat">银 <b id="h-gold">100</b></span>
       <span class="hud-stat">粮 <b id="h-liang">100,000</b></span>
+      <span class="hud-stat" id="h-pending" style="display:none">⏳ <b id="h-pending-txt"></b></span>
     </div>
     <div class="hud-group">
       <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
@@ -556,8 +557,11 @@ function drawMarchTrails(ctx, nowSec, w, h) {
     ctx.closePath();
     ctx.fill();
 
-    // 沿行军连线推进的光点
-    const t = ((nowSec * 0.45 + i * 0.27) % 1 + 1) % 1;
+    // 沿行军连线推进的光点：有真实行程时长时按进度走
+    const nowReal = Date.now() / 1000;
+    const t = tr.dur
+      ? Math.max(0, Math.min(1, (nowReal - tr.start) / tr.dur))
+      : ((nowSec * 0.45 + i * 0.27) % 1 + 1) % 1;
     const mx = p1.sx + (p2.sx - p1.sx) * t;
     const my = p1.sy + (p2.sy - p1.sy) * t;
     ctx.beginPath();
@@ -796,6 +800,24 @@ function render25D() {
     const wallH = n.isCapital ? 0.75 : 0.48;
     const poleH = n.isCapital ? 1.45 : 1.05;
 
+    // 建造中的城：虚线工地圈 + 标签
+    if (n.building) {
+      const bc = worldTo25D(n.x, 0, n.z, w, h);
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.ellipse(bc.sx, bc.sy, baseR * bc.scale, baseR * bc.scale * 0.5, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = n.color || "#94a3b8";
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fbbf24";
+      ctx.fillText("🔨 " + n.city + "（建造中）", bc.sx, bc.sy - 16);
+      continue;
+    }
+
     drawTerritoryAura(ctx, n, w, h);
     drawCityWallBase(ctx, n.x, n.z, baseR, wallH, n.color, n.isCapital, w, h);
 
@@ -908,6 +930,16 @@ function applyState(data) {
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
     document.getElementById("h-gold").textContent = Number(me.gold).toLocaleString();
     document.getElementById("h-liang").textContent = Number(me.liang).toLocaleString();
+    const pendEl = document.getElementById("h-pending");
+    const pend = data.pending || [];
+    if (pend.length) {
+      const kindName = { build_city: "建城", move_capital: "迁都", march: "行军" };
+      pendEl.style.display = "";
+      document.getElementById("h-pending-txt").textContent =
+        pend.map(t => `${kindName[t.kind] || t.kind} ${t.eta}s`).join(" · ");
+    } else {
+      pendEl.style.display = "none";
+    }
   }
 
   const toast = document.getElementById("toast-strip");

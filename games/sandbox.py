@@ -9,11 +9,21 @@ players = {}
 tokens = {}
 event_logs = []
 march_trails = []
+pending = []          # 延迟任务：建城/迁都/行军
 event_seq = 0
 day = 1
 
 MAX_PLAYERS = 20
 MAX_FIELD_LEN = 16
+
+# 延迟（秒）：建城/迁都/行军均按距离算，迁都车队比军队快（1.5x 速度），用于躲避斩首
+MARCH_PER_UNIT = 3.0
+MOVE_PER_UNIT = 1.5
+BUILD_BASE = 20
+BUILD_PER_UNIT = 2.0
+MARCH_MIN, MARCH_MAX = 15, 180
+MOVE_MIN, MOVE_MAX = 10, 90
+BUILD_MIN, BUILD_MAX = 20, 120
 
 map_seed = None
 _loaded = False
@@ -36,12 +46,14 @@ def ensure_loaded():
         tokens.update(d.get('tokens', {}))
         event_logs.extend(d.get('event_logs', []))
         march_trails.extend(d.get('march_trails', []))
+        pending.extend(d.get('pending', []))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
     if not map_seed:
         map_seed = secrets.randbelow(2**31 - 1) + 1
         save_state()
+    _start_ticker()
 
 
 def save_state():
@@ -56,6 +68,7 @@ def save_state():
             'tokens': tokens,
             'event_logs': event_logs[-300:],
             'march_trails': march_trails,
+            'pending': pending,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -83,7 +96,7 @@ def push_event(text, target="ALL"):
         del event_logs[:200]
 
 
-def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color):
+def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, dur=0):
     march_trails.append({
         "id": event_seq,
         "fromCountry": from_c,
@@ -96,20 +109,171 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color):
         "toZ": to_pos["z"],
         "color": color,
         "day": day,
+        "start": _now(),
+        "dur": dur,
     })
     if len(march_trails) > 40:
         del march_trails[:15]
 
 
 def reset_whole_game():
-    global players, tokens, event_logs, march_trails, event_seq, day
+    global players, tokens, event_logs, march_trails, pending, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
     march_trails = []
+    pending = []
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
+
+
+# ===== 延迟任务 =====
+
+def _now():
+    import time
+    return time.time()
+
+
+def schedule(kind, country, seconds, data):
+    pending.append({
+        "id": secrets.token_hex(6),
+        "kind": kind,
+        "country": country,
+        "finish": _now() + seconds,
+        "data": data,
+    })
+
+
+def _resolve_task(t):
+    """到期结算一个延迟任务。"""
+    kind = t["kind"]
+    c = t["country"]
+    p = players.get(c)
+    if not p or p.get("eliminated"):
+        return
+    d = t["data"]
+
+    if kind == "build_city":
+        name = d["city"]
+        all_existing = set()
+        for info in players.values():
+            all_existing.update(info.get("cities", []))
+        if name in all_existing:
+            name = f"{name}·{c}"
+        p["cities"].append(name)
+        p["city_positions"][name] = {"x": d["x"], "z": d["z"]}
+        push_event(f"🏰 【{name}】建成（{c}）。", "ALL")
+
+    elif kind == "move_capital":
+        target = d["target"]
+        if target in p["cities"]:
+            p["capital"] = target
+            push_event(f"👑 {p['guohao']}·{c} 迁都至【{target}】！", "ALL")
+        else:
+            push_event(f"❌ {c} 迁都失败：【{target}】已失守。", c)
+
+    elif kind == "march":
+        tc = d["target_c"]
+        tp = players.get(tc)
+        if not tp or tp.get("eliminated"):
+            push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达时 {tc} 已不复存在，撤军。", "ALL")
+            return
+        target_city = d["target_city"]
+        if target_city not in tp["cities"]:
+            push_event(f"⚔️ {p['guohao']}·{c} 的部队扑空：【{target_city}】已易主，撤军。", "ALL")
+            return
+        send_bing, send_liang = d["send_bing"], d["send_liang"]
+        # 关键：是否都城按「兵到时」判定；迁都途中王都在路上，斩首无效
+        cap_on_road = any(t2["kind"] == "move_capital" and t2["country"] == tc for t2 in pending)
+        is_cap = target_city == tp["capital"] and not cap_on_road
+        atk_s = send_bing * (send_liang / 2.0)
+        def_s = calc_def_score(tp, is_cap)
+        if cap_on_road and target_city == tp["capital"]:
+            push_event(f"🏃 {tc} 都城正在迁移路上，{p['guohao']}·{c} 未能直取王都！", "ALL")
+        push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达 {tc}【{target_city}】，开战！", "ALL")
+
+        if atk_s > def_s:
+            p["bing"] = max(0, p["bing"] - int(send_bing * 0.1))
+            if is_cap:
+                seized = list(tp["cities"])
+                for city in seized:
+                    if city not in p["cities"]:
+                        p["cities"].append(city)
+                    if city in tp["city_positions"]:
+                        p["city_positions"][city] = tp["city_positions"][city]
+                    else:
+                        alloc_city_pos(c, city)
+                p["gold"] += tp["gold"]
+                p["liang"] += tp["liang"]
+                tp.update({
+                    "gold": 0, "liang": 0, "bing": 0,
+                    "cities": [], "city_positions": {}, "capital": None,
+                    "eliminated": True, "ready_next": True,
+                })
+                push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！", "ALL")
+                check_next_day()
+            else:
+                loot_g = int(tp["gold"] * 0.3)
+                loot_l = int(tp["liang"] * 0.3)
+                tp["gold"] -= loot_g
+                tp["liang"] -= loot_l
+                tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.3))
+                tp["cities"].remove(target_city)
+                old_pos = tp["city_positions"].pop(target_city, None)
+                if target_city not in p["cities"]:
+                    p["cities"].append(target_city)
+                p["city_positions"][target_city] = old_pos or {"x": 0, "z": 0}
+                p["gold"] += loot_g
+                p["liang"] += loot_l
+                push_event(f"🏆 {c} 攻下 {tc} 的【{target_city}】！", "ALL")
+        else:
+            p["bing"] = max(0, p["bing"] - int(send_bing * 0.5))
+            tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
+            push_event(f"🛡️ {tc} 守住【{target_city}】，击退 {c}！", "ALL")
+
+
+def process_pending():
+    """结算所有到期任务，返回结算数量。"""
+    now = _now()
+    done = [t for t in pending if t["finish"] <= now]
+    for t in done:
+        pending.remove(t)
+        try:
+            _resolve_task(t)
+        except Exception:
+            pass
+    return len(done)
+
+
+_ticker_started = False
+
+
+def _start_ticker():
+    """后台线程：定期结算到期任务并广播，让客户端实时看到兵到/城成。"""
+    global _ticker_started
+    if _ticker_started:
+        return
+    _ticker_started = True
+
+    def loop():
+        import time
+        while True:
+            time.sleep(0.5)
+            with lock:
+                n = process_pending()
+            if n:
+                save_state()
+                try:
+                    from asgiref.sync import async_to_sync
+                    from channels.layers import get_channel_layer
+                    layer = get_channel_layer()
+                    if layer:
+                        async_to_sync(layer.group_send)('sandbox_all', {'type': 'sandbox_update'})
+                except Exception:
+                    pass
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 def calc_def_score(tp, is_capital):
@@ -193,10 +357,16 @@ def action_build_city(country, city_name, x=None, z=None):
     if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
         push_event("❌ 当前无法建城（请检查行动点或今日状态）。", country)
         return
+    if any(t["kind"] == "build_city" and t["country"] == country for t in pending):
+        push_event("❌ 已有城池在建造中。", country)
+        return
     clean_name = (city_name or "").strip()[:24] or suggest_city_name(country)
     all_existing = set()
     for info in players.values():
         all_existing.update(info.get("cities", []))
+    for t in pending:
+        if t["kind"] == "build_city":
+            all_existing.add(t["data"]["city"])
     if clean_name in all_existing:
         if clean_name in p["cities"]:
             push_event(f"❌ 已有【{clean_name}】。", country)
@@ -213,10 +383,17 @@ def action_build_city(country, city_name, x=None, z=None):
     if r > 60 and r > 0:
         fx, fz = fx / r * 60, fz / r * 60
 
-    p["cities"].append(clean_name)
-    alloc_city_pos(country, clean_name, fx, fz)
+    # 建城时长按距都城（或首城）距离算
+    base_pos = None
+    src_city = p["capital"] or (p["cities"][0] if p["cities"] else None)
+    if src_city and src_city in p["city_positions"]:
+        base_pos = p["city_positions"][src_city]
+    dist = math.hypot(fx - (base_pos["x"] if base_pos else 0), fz - (base_pos["z"] if base_pos else 0))
+    secs = max(BUILD_MIN, min(BUILD_MAX, BUILD_BASE + dist * BUILD_PER_UNIT))
+
     p["ap"] -= 1
-    push_event(f"🏰 建成【{clean_name}】（剩余行动点 {p['ap']}）。", country)
+    schedule("build_city", country, secs, {"city": clean_name, "x": round(fx, 2), "z": round(fz, 2)})
+    push_event(f"🔨 开始建造【{clean_name}】，距都城 {dist:.0f} 里，约 {secs:.0f} 秒后完工。", "ALL")
 
 
 def action_set_capital(country, target_cap):
@@ -228,9 +405,18 @@ def action_set_capital(country, target_cap):
     if target_cap not in p["cities"] or p["capital"] == target_cap:
         push_event("❌ 城池无效或已是都城。", country)
         return
-    p["capital"] = target_cap
+    if any(t["kind"] == "move_capital" and t["country"] == country for t in pending):
+        push_event("❌ 迁都正在进行中。", country)
+        return
+    # 迁都时长按旧都→新都距离算
+    old_pos = p["city_positions"].get(p["capital"]) if p["capital"] else None
+    new_pos = p["city_positions"].get(target_cap, {"x": 0, "z": 0})
+    dist = math.hypot(new_pos["x"] - (old_pos["x"] if old_pos else new_pos["x"]),
+                      new_pos["z"] - (old_pos["z"] if old_pos else new_pos["z"]))
+    secs = max(MOVE_MIN, min(MOVE_MAX, dist * MOVE_PER_UNIT))
     p["ap"] -= 1
-    push_event(f"👑 {p['guohao']}·{country} 定都【{target_cap}】！", "ALL")
+    schedule("move_capital", country, secs, {"target": target_cap})
+    push_event(f"👑 {p['guohao']}·{country} 开始迁都【{target_cap}】，行程 {dist:.0f} 里，约 {secs:.0f} 秒后完成。", "ALL")
 
 
 def action_scout(country, target_c):
@@ -312,57 +498,26 @@ def action_attack(country, target_c, target_city, send_bing, send_liang):
     src_pos = alloc_city_pos(country, src_city) if src_city else {"x": 0.0, "z": 0.0}
     dst_pos = dict(alloc_city_pos(target_c, target_city))
 
+    dist = math.hypot(dst_pos["x"] - src_pos["x"], dst_pos["z"] - src_pos["z"])
+    secs = max(MARCH_MIN, min(MARCH_MAX, dist * MARCH_PER_UNIT))
+
     p["ap"] -= 1
     p["liang"] -= send_liang
-    is_cap = target_city == tp["capital"]
-    atk_s = send_bing * (send_liang / 2.0)
-    def_s = calc_def_score(tp, is_cap)
+    schedule("march", country, secs, {
+        "target_c": target_c, "target_city": target_city,
+        "send_bing": send_bing, "send_liang": send_liang,
+    })
 
-    push_event(f"⚔️ {p['guohao']}·{country} 出兵攻打 {target_c}【{target_city}】！", "ALL")
+    push_event(
+        f"⚔️ {p['guohao']}·{country} 出兵攻打 {target_c}【{target_city}】，"
+        f"行程 {dist:.0f} 里，约 {secs:.0f} 秒后接战！",
+        "ALL",
+    )
     push_march_trail(
         country, src_city or country, src_pos,
         target_c, target_city, dst_pos,
-        p.get("color", "#3b82f6"),
+        p.get("color", "#3b82f6"), secs,
     )
-
-    if atk_s > def_s:
-        p["bing"] = max(0, p["bing"] - int(send_bing * 0.1))
-        if is_cap:
-            seized = list(tp["cities"])
-            for c in seized:
-                if c not in p["cities"]:
-                    p["cities"].append(c)
-                if c in tp["city_positions"]:
-                    p["city_positions"][c] = tp["city_positions"][c]
-                else:
-                    alloc_city_pos(country, c)
-            p["gold"] += tp["gold"]
-            p["liang"] += tp["liang"]
-            tp.update({
-                "gold": 0, "liang": 0, "bing": 0,
-                "cities": [], "city_positions": {}, "capital": None,
-                "eliminated": True, "ready_next": True,
-            })
-            push_event(f"🔥 {country} 攻破 {target_c} 都城【{target_city}】，{target_c} 灭国！", "ALL")
-            check_next_day()
-        else:
-            loot_g = int(tp["gold"] * 0.3)
-            loot_l = int(tp["liang"] * 0.3)
-            tp["gold"] -= loot_g
-            tp["liang"] -= loot_l
-            tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.3))
-            tp["cities"].remove(target_city)
-            old_pos = tp["city_positions"].pop(target_city, None)
-            if target_city not in p["cities"]:
-                p["cities"].append(target_city)
-            p["city_positions"][target_city] = old_pos or {"x": 0, "z": 0}
-            p["gold"] += loot_g
-            p["liang"] += loot_l
-            push_event(f"🏆 {country} 攻下 {target_c} 的【{target_city}】！", "ALL")
-    else:
-        p["bing"] = max(0, p["bing"] - int(send_bing * 0.5))
-        tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
-        push_event(f"🛡️ {target_c} 守住【{target_city}】，击退 {country}！", "ALL")
 
 
 def action_next_day(country):
@@ -393,10 +548,34 @@ def build_scene_nodes():
                 "x": pos["x"],
                 "z": pos["z"],
             })
+    # 建造中的城池：工地节点
+    for t in pending:
+        if t["kind"] == "build_city" and t["country"] in players:
+            info = players[t["country"]]
+            if info.get("eliminated"):
+                continue
+            d = t["data"]
+            nodes.append({
+                "country": t["country"],
+                "guohao": info["guohao"],
+                "title": info["title"],
+                "city": d["city"],
+                "isCapital": False,
+                "building": True,
+                "bing": 0,
+                "color": info.get("color", "#3b82f6"),
+                "x": d["x"],
+                "z": d["z"],
+            })
     return nodes
 
 
 def build_state_payload(tok):
+    # 行军结束后轨迹再留 30 秒
+    live_trails = [
+        t for t in march_trails
+        if not t.get("dur") or _now() - t.get("start", 0) < t["dur"] + 30
+    ]
     c = tokens.get(tok)
     if not tok or not c or c not in players:
         return {
@@ -405,7 +584,7 @@ def build_state_payload(tok):
             "day": day,
             "eventSeq": event_seq,
             "nodes": build_scene_nodes(),
-            "trails": list(march_trails),
+            "trails": live_trails,
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
 
@@ -435,6 +614,10 @@ def build_state_payload(tok):
         },
         "enemies": enemies,
         "nodes": build_scene_nodes(),
-        "trails": list(march_trails),
+        "trails": live_trails,
+        "pending": [
+            {"kind": t["kind"], "eta": max(0, int(t["finish"] - _now())), "data": t["data"]}
+            for t in pending if t["country"] == c
+        ],
         "logs": [e for e in event_logs if e["target"] == "ALL" or e["target"] == c][-30:],
     }
