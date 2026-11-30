@@ -712,21 +712,28 @@ function drawBridges(ctx, w, h) {
   ctx.textBaseline = "middle";
   for (const b of list) {
     const s = worldTo25D(b.x, 0, b.z, w, h).scale;
-    const span = 1.4;                  // 半跨（世界单位）
+    const dir = b.dir || [1, 0];       // 桥向（世界坐标单位向量）
+    const span = b.span || 1.4;        // 半跨（世界单位，按真实水宽）
     const peak = 0.55, base = 0.12;    // 拱顶/两端高度（世界单位）
-    const deckAt = t => worldTo25D(b.x - span + 2 * span * t, base + (peak - base) * Math.sin(Math.PI * t), b.z, w, h);
+    const deckAt = t => worldTo25D(
+      b.x + dir[0] * (2 * t - 1) * span,
+      base + (peak - base) * Math.sin(Math.PI * t),
+      b.z + dir[1] * (2 * t - 1) * span, w, h);
 
-    // 水面阴影
+    // 水面阴影（按桥向旋转）
     const c0 = worldTo25D(b.x, 0.02, b.z, w, h);
+    const e0 = worldTo25D(b.x - dir[0], 0.02, b.z - dir[1], w, h);
+    const e1 = worldTo25D(b.x + dir[0], 0.02, b.z + dir[1], w, h);
+    const rot = Math.atan2(e1.sy - e0.sy, e1.sx - e0.sx);
     ctx.beginPath();
-    ctx.ellipse(c0.sx, c0.sy, 1.35 * s, 0.5 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(c0.sx, c0.sy, Math.max(4, (span - 0.15) * s), Math.max(2, 0.4 * s), rot, 0, Math.PI * 2);
     ctx.fillStyle = "rgba(15, 23, 42, 0.18)";
     ctx.fill();
 
     // 桥墩（两根入水石柱）
-    for (const px of [-0.9, 0.9]) {
-      const top = worldTo25D(b.x + px, 0.34, b.z, w, h);
-      const bot = worldTo25D(b.x + px, -0.28, b.z, w, h);
+    for (const off of [-0.65, 0.65]) {
+      const top = worldTo25D(b.x + dir[0] * off * span, 0.34, b.z + dir[1] * off * span, w, h);
+      const bot = worldTo25D(b.x + dir[0] * off * span, -0.28, b.z + dir[1] * off * span, w, h);
       ctx.beginPath();
       ctx.moveTo(top.sx, top.sy);
       ctx.lineTo(bot.sx, bot.sy);
@@ -740,8 +747,8 @@ function drawBridges(ctx, w, h) {
       ctx.fill();
     }
 
-    // 桥面：填充拱带（上缘亮木色，下缘暗色出厚度）
-    const N = 12;
+    // 桥面：填充拱带（上缘亮木色，下缘暗色出厚度）；跨度大加密采样
+    const N = Math.max(10, Math.round(span * 8));
     ctx.beginPath();
     for (let i = 0; i <= N; i++) {
       const p = deckAt(i / N);

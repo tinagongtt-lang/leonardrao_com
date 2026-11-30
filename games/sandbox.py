@@ -145,17 +145,36 @@ def _find_bridge(x, z):
     return best
 
 
+def _water_extent(x, z, dx, dz, flat):
+    """沿方向 (dx,dz) 从该点向两侧实测水域宽度（世界单位），不在水上返回 0。"""
+    if _elev_at(x, z, flat) >= WATER_ELEV:
+        return 0.0
+    total = 0.0
+    for sign in (-1, 1):
+        d = 0.0
+        while d < 8.0:
+            d += 0.25
+            if _elev_at(x + dx * d * sign, z + dz * d * sign, flat) >= WATER_ELEV:
+                break
+        total += d
+    return total
+
+
 def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
     """分析行军/迁都路线：过河绕行已建桥或现场搭桥，翻山加时。
 
-    返回 {path, dist, bridge_secs, mountain_len, used, built}
+    返回 {path, dist, bridge_secs, mountain_len, used, built, planned}
+    planned：部队要搭的桥（带抵达时刻比例），军队到了过河点才落图。
     """
     flat = _flat_points()
     segs = _crossings_on_leg(fx, fz, tx, tz, flat)
     waters = [s for s in segs if s["kind"] == "water"]
     mountain_len = sum(s["len"] for s in segs if s["kind"] == "mountain")
     bridge_secs = 0.0
-    used, built = [], []
+    used, built, planned = [], [], []
+    straight = math.hypot(tx - fx, tz - fz) or 1.0
+    # 行军方向 → 行军桥顺路线方向
+    ux, uz = (tx - fx) / straight, (tz - fz) / straight
 
     # 沿行进方向排列过河点，逐段决定走桥还是搭桥
     mid_t = lambda s: math.hypot(s["mx"] - fx, s["mz"] - fz)
@@ -168,13 +187,17 @@ def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
         elif not br:
             bl_m = s["len"] * METERS_PER_UNIT
             bridge_secs += bl_m * BRIDGE_SEC_PER_M
-            if builder and len(bridges) < MAX_BRIDGES:
+            if builder:
                 nb = {
                     "id": secrets.token_hex(5),
                     "x": round(s["mx"], 2), "z": round(s["mz"], 2),
+                    "dir": [round(ux, 4), round(uz, 4)],
+                    # 桥跨 = 实测水宽/2 + 富余，按真实河宽/湖宽/溪宽
+                    "span": round(max(0.6, min(5.0, s["len"] / 2 + 0.3)), 2),
                     "country": builder, "name": "行军桥",
+                    "frac": mid_t(s) / straight,
                 }
-                bridges.append(nb)
+                planned.append(nb)
                 built.append(nb)
             via.append({"x": round(s["mx"], 2), "z": round(s["mz"], 2)})
 
@@ -186,7 +209,7 @@ def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
     return {
         "path": path, "dist": dist,
         "bridge_secs": bridge_secs, "mountain_len": mountain_len,
-        "used": used, "built": built,
+        "used": used, "built": built, "planned": planned,
     }
 
 
@@ -314,10 +337,17 @@ def _resolve_task(t):
     """到期结算一个延迟任务。"""
     kind = t["kind"]
     c = t["country"]
+    d = t["data"]
+    # 任务完成：途中要搭的桥全部落成
+    for b in (d.get("planned_bridges") or []):
+        b.pop("reveal_at", None)
+        b.pop("frac", None)
+        if len(bridges) < MAX_BRIDGES:
+            bridges.append(b)
+    d.pop("planned_bridges", None)
     p = players.get(c)
     if not p or p.get("eliminated"):
         return
-    d = t["data"]
 
     if kind == "build_city":
         name = d["city"]
@@ -401,8 +431,24 @@ def _resolve_task(t):
 
 
 def process_pending():
-    """结算所有到期任务，返回结算数量。"""
+    """结算到期任务 + 揭示军队抵达过河点后搭成的桥，返回变化数量。"""
     now = _now()
+    revealed = 0
+    for t in pending:
+        pl = t["data"].get("planned_bridges") or []
+        if not pl:
+            continue
+        keep = []
+        for b in pl:
+            if b.get("reveal_at", 1e18) <= now:
+                b.pop("reveal_at", None)
+                b.pop("frac", None)
+                if len(bridges) < MAX_BRIDGES:
+                    bridges.append(b)
+                    revealed += 1
+            else:
+                keep.append(b)
+        t["data"]["planned_bridges"] = keep
     done = [t for t in pending if t["finish"] <= now]
     for t in done:
         pending.remove(t)
@@ -410,7 +456,7 @@ def process_pending():
             _resolve_task(t)
         except Exception:
             pass
-    return len(done)
+    return len(done) + revealed
 
 
 _ticker_started = False
@@ -590,11 +636,15 @@ def action_set_capital(country, target_cap):
     secs = route["dist"] * MOVE_PER_UNIT + route["bridge_secs"] + route["mountain_len"] * MOUNTAIN_PER_UNIT
     secs = max(MOVE_MIN, min(MOVE_MAX, secs))
     p["ap"] -= 1
+    now = _now()
+    for pb_ in route["planned"]:
+        pb_["reveal_at"] = now + secs * pb_.get("frac", 1.0)
     schedule("move_capital", country, secs, {
         "target": target_cap,
         "fromX": fx, "fromZ": fz,
         "toX": new_pos["x"], "toZ": new_pos["z"],
         "via": route["path"][1:-1],
+        "planned_bridges": route["planned"],
     })
     extra = _route_note(route)
     push_event(
@@ -700,11 +750,22 @@ def action_build_bridge(country, x, z):
     if not near_water:
         push_event("❌ 需在河流或湖泊上选址造桥。", country)
         return
+    # 实测两轴水宽，桥向取较窄的跨越方向，跨度按真实水宽
+    wx = _water_extent(bx, bz, 1, 0, flat)
+    wz = _water_extent(bx, bz, 0, 1, flat)
+    if wx and wz:
+        axis, width = ("x", wx) if wx <= wz else ("z", wz)
+    elif wx or wz:
+        axis, width = ("x", wx) if wx else ("z", wz)
+    else:
+        axis, width = "x", 2.0
     p["ap"] -= 1
     p["gold"] -= BRIDGE_GOLD
     nb = {
         "id": secrets.token_hex(5),
         "x": round(bx, 2), "z": round(bz, 2),
+        "dir": [1, 0] if axis == "x" else [0, 1],
+        "span": round(max(0.5, min(5.0, width / 2 + 0.3)), 2),
         "country": country, "name": f"{p['guohao']}·桥",
     }
     bridges.append(nb)
@@ -742,12 +803,16 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
 
     p["ap"] -= 1
     p["liang"] -= send_liang
+    now = _now()
+    for pb_ in route["planned"]:
+        pb_["reveal_at"] = now + secs * pb_.get("frac", 1.0)
     schedule("march", country, secs, {
         "target_c": target_c, "target_city": target_city,
         "send_bing": send_bing, "send_liang": send_liang,
         "fromX": src_pos["x"], "fromZ": src_pos["z"],
         "toX": dst_pos["x"], "toZ": dst_pos["z"],
         "via": route["path"][1:-1],
+        "planned_bridges": route["planned"],
     })
 
     push_event(
