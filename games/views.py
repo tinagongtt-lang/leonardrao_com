@@ -254,6 +254,7 @@ def sandbox_api_register(request):
             str(body.get('guohao', '')).strip(),
             str(body.get('country', '')).strip(),
             str(body.get('title', '')).strip(),
+            old_tok=str(body.get('token', '')).strip() or None,
         )
         if ok:
             sandbox.save_state()

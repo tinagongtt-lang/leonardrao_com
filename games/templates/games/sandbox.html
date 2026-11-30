@@ -978,7 +978,13 @@ function handleCanvasTap(sx, sy) {
 function applyState(data) {
   state = data;
   const regOverlay = document.getElementById("reg-overlay");
-  if (!data.registered) {
+  const dead = data.registered && data.me && data.me.eliminated;
+  if (!data.registered || dead) {
+    regOverlay.querySelector("h3").textContent = dead ? "国破山河在" : "建国入场";
+    regOverlay.querySelector(".reg-sub").textContent = dead
+      ? `【${data.me.guohao}·${data.me.country}】已被攻灭——收拾残部，可重新建国入场`
+      : "填写国号与称号，进入诸侯纷争的 2.5D 沙盘世界";
+    regOverlay.querySelector("button").textContent = dead ? "重新建国" : "进入 2.5D 沙盘";
     regOverlay.style.display = "flex";
   } else {
     regOverlay.style.display = "none";
@@ -1013,6 +1019,7 @@ async function submitReg() {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      token: token || "",
       name: document.getElementById("r-name").value.trim(),
       guohao: document.getElementById("r-guohao").value.trim(),
       country: document.getElementById("r-country").value.trim(),

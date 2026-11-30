@@ -212,6 +212,8 @@ def _resolve_task(t):
                     "cities": [], "city_positions": {}, "capital": None,
                     "eliminated": True, "ready_next": True,
                 })
+                # 亡国者未完成的任务（迁都/行军/建城）一并取消
+                pending[:] = [t for t in pending if t["country"] != tc]
                 push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！", "ALL")
                 check_next_day()
             else:
@@ -330,7 +332,7 @@ def alloc_city_pos(country, city_name, x=None, z=None):
     return pos
 
 
-def register(name, guohao, country, title):
+def register(name, guohao, country, title, old_tok=None):
     """Returns (ok, token)."""
     if not all([name, guohao, country, title]):
         return False, ""
@@ -340,6 +342,12 @@ def register(name, guohao, country, title):
         return False, ""
     if len([p for p in players.values() if not p.get("eliminated")]) >= MAX_PLAYERS:
         return False, ""
+    # 重开：作废旧 token（自己重开 / 亡国国名被他人重建，防止旧 token 控制新国）
+    if old_tok:
+        tokens.pop(old_tok, None)
+    if country in players:
+        for k in [t for t, cn in tokens.items() if cn == country]:
+            del tokens[k]
     color = PALETTE[len(players) % len(PALETTE)]
     players[country] = {
         "name": name, "guohao": guohao, "country": country, "title": title,
