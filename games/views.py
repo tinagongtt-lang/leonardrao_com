@@ -316,6 +316,8 @@ def sandbox_api_action(request):
                 )
             except (ValueError, TypeError):
                 pass
+        elif act == 'raid':
+            sandbox.action_raid_convoy(c, str(body.get('task_id', '')))
         elif act == 'next_day':
             sandbox.action_next_day(c)
         sandbox.save_state()

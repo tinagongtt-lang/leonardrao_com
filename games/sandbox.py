@@ -762,6 +762,41 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     )
 
 
+RAID_GOLD = 10  # 劫粮耗银
+
+
+def action_raid_convoy(country, task_id):
+    """劫敌方行军粮道：粮草飞速损耗，40-60% 士兵哗变反叛。"""
+    p = players[country]
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法劫粮。", country)
+        return
+    if p["gold"] < RAID_GOLD:
+        push_event(f"❌ 银两不足，劫粮需 {RAID_GOLD} 两。", country)
+        return
+    t = next((x for x in pending if x["id"] == task_id and x["kind"] == "march"), None)
+    if not t:
+        push_event("❌ 该部队已不在行军途中。", country)
+        return
+    if t["country"] == country:
+        push_event("❌ 不能劫己方粮道。", country)
+        return
+    d = t["data"]
+    liang_lost = int(d["send_liang"] * random.uniform(0.6, 0.85))
+    rebel = int(d["send_bing"] * random.uniform(0.4, 0.6))
+    d["send_liang"] = max(0, d["send_liang"] - liang_lost)
+    d["send_bing"] = max(0, d["send_bing"] - rebel)
+    p["ap"] -= 1
+    p["gold"] -= RAID_GOLD
+    p["liang"] += int(liang_lost * 0.5)   # 劫回一半粮草
+    p["bing"] += int(rebel * 0.3)         # 三成叛军来投
+    push_event(
+        f"🔥 {p['guohao']}·{country} 劫了 {t['country']} 的行军粮道！"
+        f"粮草 -{liang_lost:,}，{rebel:,} 士兵哗变反叛！",
+        "ALL",
+    )
+
+
 def action_next_day(country):
     p = players[country]
     if p.get("eliminated") or p["ready_next"]:
@@ -826,6 +861,7 @@ def build_state_payload(tok):
         d = t["data"]
         info = players.get(t["country"], {})
         convoys.append({
+            "id": t["id"],
             "kind": t["kind"],
             "country": t["country"],
             "guohao": info.get("guohao", ""),
@@ -835,6 +871,7 @@ def build_state_payload(tok):
             "via": d.get("via", []),
             "start": t["start"], "dur": t["finish"] - t["start"],
             "bing": d.get("send_bing"),
+            "liang": d.get("send_liang"),
             "targetCity": d.get("target_city") or d.get("target"),
         })
     c = tokens.get(tok)

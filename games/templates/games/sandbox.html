@@ -138,6 +138,15 @@
     </div>
   </div>
 
+  <!-- 3.4 劫敌方行军粮道 -->
+  <div id="pop-raid" class="canvas-pop">
+    <div id="pop-raid-title" class="pop-title">劫粮乱军</div>
+    <div class="pop-row">
+      <button type="button" class="red" onclick="confirmRaid()">劫粮乱军（1行动点+10两）</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <!-- 3.5 搭桥确认 -->
   <div id="pop-bridge" class="canvas-pop">
     <div id="pop-bridge-title" class="pop-title">在此造桥</div>
@@ -204,6 +213,7 @@ let bridgeMode = false;
 let pendingSpot = null;
 let pickedOwn = null;
 let pickedEnemy = null;
+let pickedConvoy = null;
 let supplyKind = "liang";
 let scoutIdx = 0;
 
@@ -212,9 +222,10 @@ let zoom = 1.0;
 let tilt = 0.56;
 let dragging = false, moved = false, lx = 0, ly = 0;
 let cityHitboxes = [];
+let convoyHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge"].forEach(id => {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -316,6 +327,14 @@ function confirmBuild() {
   document.getElementById("inp-build-name").value = "";
   hidePops();
   sendAction("build_city", { city_name: name, x: spot.x, z: spot.z });
+}
+
+function confirmRaid() {
+  if (!pickedConvoy) return;
+  const id = pickedConvoy.id;
+  pickedConvoy = null;
+  hidePops();
+  sendAction("raid", { task_id: id });
 }
 
 function confirmBridge() {
@@ -717,7 +736,9 @@ function drawBridges(ctx, w, h) {
 // 进行中的行军/迁都车队：虚线轨迹（绕桥走折线）+ 实时位置标记
 function drawConvoys(ctx, w, h) {
   const convoys = (state && state.convoys) || [];
+  const meCountry = state && state.me ? state.me.country : "";
   const nowReal = Date.now() / 1000;
+  convoyHitboxes = [];
   for (const cv of convoys) {
     const col = cv.color || "#f97316";
     const prog = cv.dur > 0 ? Math.max(0, Math.min(1, (nowReal - cv.start) / cv.dur)) : 0;
@@ -773,11 +794,16 @@ function drawConvoys(ctx, w, h) {
     ctx.fillStyle = "#fff";
     ctx.fillText(icon, mx, my + 0.5);
 
-    // 标签：兵力或迁都目标 + 剩余时间
+    // 敌方行军车队可点：记录命中区供劫粮
+    if (cv.kind === "march" && cv.country !== meCountry) {
+      convoyHitboxes.push({ sx: mx, sy: my, r: 14, data: cv });
+    }
+
+    // 标签：兵力+粮道或迁都目标 + 剩余时间
     const eta = Math.max(0, Math.ceil(cv.dur - (nowReal - cv.start)));
     const label = cv.kind === "move_capital"
       ? `${cv.guohao} 迁都 →${cv.targetCity} ${eta}s`
-      : `⚔ ${Number(cv.bing || 0).toLocaleString()} →${cv.targetCity} ${eta}s`;
+      : `⚔ ${Number(cv.bing || 0).toLocaleString()} · 粮 ${Number(cv.liang || 0).toLocaleString()} →${cv.targetCity} ${eta}s`;
     ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
     const tw = ctx.measureText(label).width + 10;
     if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - 28, tw, 16, 5); }
@@ -1035,6 +1061,17 @@ function render25D() {
 function handleCanvasTap(sx, sy) {
   if (!state || !state.registered) return;
   const me = state.me;
+
+  // 敌方行军车队：劫粮乱军
+  for (const hb of convoyHitboxes) {
+    if (Math.hypot(sx - hb.sx, sy - hb.sy) <= hb.r) {
+      pickedConvoy = hb.data;
+      document.getElementById("pop-raid-title").textContent =
+        `劫粮 ${hb.data.guohao}·${hb.data.country} 行军部队（兵 ${Number(hb.data.bing).toLocaleString()}）`;
+      placePop("pop-raid", sx + 10, sy - 10);
+      return;
+    }
+  }
 
   for (let i = cityHitboxes.length - 1; i >= 0; i--) {
     const hb = cityHitboxes[i];
