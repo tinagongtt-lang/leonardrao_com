@@ -1413,8 +1413,12 @@ const TUT_STEPS = [
     text: "⑤ 点敌方【演】城 → 输入兵力和粮草 → 【出兵攻打】。行军路线会绕桥或自己搭桥。" },
   { key: "watch", auto: "convoyDone",
     text: "看军队沿折线推进：过河走桥，没有桥会现场搭。等它抵达攻城……" },
+  { key: "raid", on: "raid", spawn: "raidConvoy",
+    text: "⑥ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——<b>点车队</b>，选【劫粮乱军】断它粮草，士兵会哗变反叛。" },
+  { key: "flee", on: "set_capital", auto2: "fleeResolved", spawn: "attackCapital",
+    text: "⑦ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
   { key: "done", next: true,
-    text: "教程完成！行军途中敌人还能<b>劫你的粮道</b>（点敌方行军车队）。现在销毁临时地图，进入真实沙盘吧。" },
+    text: "教程完成！要点：延迟行军可被反制——劫粮乱军 + 及时迁都。现在销毁临时地图，进入真实沙盘吧。" },
 ];
 
 function tutFindSpot(test, a0, rMin, rMax) {
@@ -1466,7 +1470,24 @@ function tutSetStep(i) {
   if (st.hl) { const el = document.getElementById(st.hl); if (el) el.classList.add("tut-glow"); }
   // 搭桥步骤：在建议水面上画闪烁提示圈
   tutHint = st.hintWater ? tutState._waterSpot : null;
+  // 进入特定步骤时刷出演示敌军车队
+  if (st.spawn === "raidConvoy") tutSpawnConvoy(120, 12000, 80000);
+  if (st.spawn === "attackCapital") tutSpawnConvoy(60, 20000, 120000);
   render25D();
+}
+
+// 刷一支演示敌军车队（从地图边缘打向玩家的都城）
+function tutSpawnConvoy(dur, bing, liang) {
+  const S = tutState, now = Date.now() / 1000;
+  const cap = S.nodes.find(n => n.country === S.me.country && n.isCapital)
+    || S.nodes.find(n => n.country === S.me.country);
+  if (!cap) return;
+  const a = Math.random() * Math.PI * 2;
+  S.convoys.push({ id: "ev" + now + Math.random(), kind: "march", country: "演", guohao: "演示",
+    color: "#ef4444", fromX: cap.x + Math.cos(a) * 26, fromZ: cap.z + Math.sin(a) * 26,
+    toX: cap.x, toZ: cap.z, via: [], start: now, dur,
+    bing, liang, targetCity: cap.city });
+  S.logs.push({ text: `⚔️ 演示·演 出兵来袭【${cap.city}】！` });
 }
 
 function tutNext() {
@@ -1537,6 +1558,18 @@ function tutAction(act, params) {
     S.me.ap -= 1;
     log(`⚔️ 出兵攻打【${dst.city}】，约 8 秒后接战！`);
     tutAdvance("attack");
+  } else if (act === "raid") {
+    const cv = S.convoys.find(c => c.id === params.task_id && c.kind === "march" && c.country !== S.me.country);
+    if (!cv) { log("❌ 该部队已不在行军途中。"); applyState(S); return; }
+    const lost = Math.round(cv.liang * (0.6 + Math.random() * 0.25));
+    const rebel = Math.round(cv.bing * (0.4 + Math.random() * 0.2));
+    cv.liang = Math.max(0, cv.liang - lost);
+    cv.bing = Math.max(0, cv.bing - rebel);
+    S.me.ap -= 1; S.me.gold -= 10;
+    S.me.liang += Math.round(lost * 0.5);
+    S.me.bing += Math.round(rebel * 0.3);
+    log(`🔥 你劫了 演 的行军粮道！粮草 -${lost.toLocaleString()}，${rebel.toLocaleString()} 士兵哗变反叛！`);
+    tutAdvance("raid");
   } else if (act === "next_day") {
     S.day += 1; S.me.ap = 10;
     log(`📢 进入第 ${S.day} 天。`);
@@ -1575,14 +1608,30 @@ function tutTick() {
       }
     }
   }
-  // 行军抵达 → 攻下演示城
+  // 行军抵达：我方攻下演示城 / 敌军打到我方城
   for (const cv of [...S.convoys]) {
     if (now - cv.start >= cv.dur) {
       S.convoys.splice(S.convoys.indexOf(cv), 1);
-      const n = S.nodes.find(n => n.city === cv.targetCity);
-      if (n) { n.country = S.me.country; n.guohao = S.me.guohao; n.title = S.me.title; n.color = "#22c55e"; n.isCapital = false; }
-      S.logs.push({ text: `🏆 攻下【${cv.targetCity}】！` });
-      if (TUT_STEPS[tutStep].auto === "convoyDone") tutSetStep(tutStep + 1);
+      if (cv.country === S.me.country) {
+        const n = S.nodes.find(n => n.city === cv.targetCity);
+        if (n) { n.country = S.me.country; n.guohao = S.me.guohao; n.title = S.me.title; n.color = "#22c55e"; n.isCapital = false; }
+        S.logs.push({ text: `🏆 攻下【${cv.targetCity}】！` });
+        if (TUT_STEPS[tutStep].auto === "convoyDone") tutSetStep(tutStep + 1);
+      } else {
+        // 敌军抵达：粮绝先溃退，再看都城是否已迁走
+        if (cv.bing <= 0 || cv.liang <= 0) {
+          S.logs.push({ text: `🛡️ 敌军粮草断绝、士卒离散，【${cv.targetCity}】不战自退！` });
+        } else if (cv.targetCity === S.me.capital) {
+          S.logs.push({ text: "💀 都城被攻破——真实游戏里这就灭国了！" });
+          const n = S.nodes.find(n => n.city === cv.targetCity);
+          if (n) { n.country = "演"; n.guohao = "演示"; n.color = "#ef4444"; }
+        } else {
+          S.logs.push({ text: `🏃 敌军扑向【${cv.targetCity}】，但你的都城已经迁走——斩首失败，躲过一劫！` });
+        }
+        if (TUT_STEPS[tutStep].auto2 === "fleeResolved") tutSetStep(tutStep + 1);
+        // 劫粮步骤里车队到点了就再刷一支，保证能点到
+        if (TUT_STEPS[tutStep].key === "raid") tutSpawnConvoy(120, 12000, 80000);
+      }
       changed = true;
     }
   }
