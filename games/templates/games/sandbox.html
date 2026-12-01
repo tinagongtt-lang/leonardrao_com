@@ -1348,13 +1348,21 @@ function applyState(data) {
   render25D();
   tutPlaceBubble();
 
-  // 玩过就记住（含存档被重置后再进）
-  if (!tutMode && data.registered) localStorage.setItem("sandbox_played", "1");
-  // 首次进入且从未玩过 → 自动弹出教程
-  if (!tutMode && !data.registered && !token
-      && !localStorage.getItem("sandbox_played")
-      && !localStorage.getItem("sandbox_tut_done")) {
-    startTut();
+  if (!tutMode) {
+    // 注册≠玩过：有城/定过都/花过行动点/有进行中任务/灭过国才算玩过
+    if (data.registered && data.me) {
+      const me = data.me;
+      if ((data.nodes || []).some(n => n.country === me.country)
+          || me.capital !== "未定都" || (me.ap | 0) < 20
+          || (data.pending || []).length > 0 || me.eliminated) {
+        localStorage.setItem("sandbox_played", "1");
+      }
+    }
+    // 从未玩过且没做过教程 → 自动弹出（刚注册但没动过的新手也弹）
+    if (!localStorage.getItem("sandbox_tut_done")
+        && !localStorage.getItem("sandbox_played")) {
+      startTut();
+    }
   }
 }
 
