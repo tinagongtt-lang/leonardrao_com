@@ -1509,10 +1509,16 @@ function tutSpawnConvoy(dur, bing, liang) {
     || S.nodes.find(n => n.country === S.me.country);
   if (!cap) return;
   const a = Math.random() * Math.PI * 2;
-  S.convoys.push({ id: "ev" + now + Math.random(), kind: "march", country: "演", guohao: "演示",
-    color: "#ef4444", fromX: cap.x + Math.cos(a) * 26, fromZ: cap.z + Math.sin(a) * 26,
+  const cv = { id: "ev" + now + Math.random(), kind: "march", country: "演", guohao: "演示",
+    color: "#ef4444", fromX: cap.x + Math.cos(a) * 15, fromZ: cap.z + Math.sin(a) * 15,
     toX: cap.x, toZ: cap.z, via: [], start: now, dur,
-    bing, liang, targetCity: cap.city });
+    bing, liang, targetCity: cap.city };
+  S.convoys.push(cv);
+  // 把镜头拉到车队与都城之间，保证标记落在视野内
+  const w = window.innerWidth, h = window.innerHeight;
+  const p = worldTo25D((cv.fromX + cap.x) / 2, 0, (cv.fromZ + cap.z) / 2, w, h);
+  panX += w * 0.5 - p.sx;
+  panY += h * 0.52 - p.sy;
   S.logs.push({ text: `⚔️ 演示·演 出兵来袭【${cap.city}】！` });
 }
 
@@ -1542,20 +1548,20 @@ function tutAnchorPos() {
   // 高亮按钮 → 锚在按钮上
   if (st.hl) {
     const el = document.getElementById(st.hl);
-    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom }; }
+    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom, gap: 10 }; }
   }
-  // 世界坐标目标 → 投影
+  // 世界坐标目标 → 投影（gap 留出目标本体+标签的高度，别压住）
   const S = tutState;
   if (S) {
-    let wp = null;
+    let wp = null, gap = 44;
     if (st.key === "waitbuild") { const n = S.nodes.find(n => n.building) || S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
     else if (st.key === "capital") { const n = S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
     else if (st.key === "attack") { const n = S.nodes.find(n => n.country !== S.me.country); if (n) wp = n; }
-    else if (st.key === "watch" || st.key === "raid") { const c = S.convoys.find(c => c.country !== S.me.country) || S.convoys[0]; if (c) wp = tutConvoyPos(c); }
+    else if (st.key === "watch" || st.key === "raid") { const c = S.convoys.find(c => c.country !== S.me.country) || S.convoys[0]; if (c) { wp = tutConvoyPos(c); gap = 56; } }
     else if (st.key === "flee") { const n = S.nodes.find(n => n.country === S.me.country && !n.isCapital) || S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
     if (wp) {
       const p = worldTo25D(wp.x, 1.6, wp.z, w, h);
-      return { x: p.sx, y: p.sy };
+      return { x: p.sx, y: p.sy, gap };
     }
   }
   return { x: w / 2, y: h * 0.38, center: true };
@@ -1573,9 +1579,10 @@ function tutPlaceBubble() {
   if (a.center) {
     x = a.x - bw / 2; y = a.y - bh / 2;
   } else {
-    // 默认气泡放目标下方；放不下则放上方
-    y = a.y + 16;
-    if (y + bh > H - 10) { y = a.y - bh - 16; dir = "down"; } else { dir = "up"; }
+    // 默认气泡放目标下方（留出目标本体间隙）；放不下则放上方
+    const gap = a.gap || 16;
+    y = a.y + gap;
+    if (y + bh > H - 10) { y = a.y - bh - gap; dir = "down"; } else { dir = "up"; }
   }
   x = Math.max(8, Math.min(W - bw - 8, x));
   y = Math.max(8, Math.min(H - bh - 8, y));
