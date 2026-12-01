@@ -1458,6 +1458,7 @@ function tutFindSpot(test, a0, rMin, rMax) {
 
 function startTut() {
   if (tutMode) return;
+  localStorage.setItem("sandbox_tut_done", "1");  // 弹出过即算看过，断线重进不再弹
   hidePops();
   buildMode = false; bridgeMode = false; pendingSpot = null;
   document.getElementById("btn-build").classList.remove("active");
