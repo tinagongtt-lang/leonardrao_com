@@ -31,6 +31,10 @@
   button.teal { background: linear-gradient(160deg, #14b8a6, #0f766e); }
   @keyframes tutPulse { 0%,100% { box-shadow: 0 0 4px rgba(250,204,21,.7); } 50% { box-shadow: 0 0 16px rgba(250,204,21,1); } }
   .tut-glow { outline: 3px solid #facc15 !important; animation: tutPulse 1s infinite; border-radius: 8px; }
+  .tut-bubble { position: fixed; z-index: 45; width: min(340px, 80vw); background: rgba(15,23,42,0.95); border: 1px solid rgba(96,165,250,0.6); border-radius: 12px; padding: 10px 14px; box-shadow: 0 10px 32px rgba(0,0,0,0.55); backdrop-filter: blur(6px); }
+  .tut-arrow { position: absolute; width: 12px; height: 12px; background: rgba(15,23,42,0.95); border-left: 1px solid rgba(96,165,250,0.6); border-top: 1px solid rgba(96,165,250,0.6); }
+  .tut-arrow.up { top: -7px; transform: rotate(45deg); }
+  .tut-arrow.down { bottom: -7px; transform: rotate(225deg); }
   button.red { background: linear-gradient(160deg, #ef4444, #b91c1c); }
   button.gray { background: linear-gradient(160deg, #475569, #334155); }
   button.active { outline: 2px solid #38bdf8; box-shadow: 0 0 14px rgba(56, 189, 248, 0.55); }
@@ -191,8 +195,9 @@
 
   <div id="toast-strip" class="toast-strip"></div>
 
-  <!-- 新手引导面板（临时随机教程地图） -->
-  <div id="tut-panel" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:45;max-width:min(520px,92vw);background:rgba(15,23,42,0.92);border:1px solid rgba(96,165,250,0.55);border-radius:12px;padding:12px 16px;box-shadow:0 10px 32px rgba(0,0,0,0.55);backdrop-filter:blur(6px);">
+  <!-- 新手引导气泡（临时随机教程地图） -->
+  <div id="tut-panel" class="tut-bubble" style="display:none;">
+    <div id="tut-arrow" class="tut-arrow up" style="display:none;"></div>
     <div style="font-size:12px;color:#93c5fd;margin-bottom:4px;">📖 新手引导（临时教程地图）</div>
     <div id="tut-text" style="font-size:14px;color:#e2e8f0;line-height:1.6;"></div>
     <div style="margin-top:8px;display:flex;gap:8px;">
@@ -1235,6 +1240,7 @@ function render25D() {
   }
 
   ctx.restore();
+  tutPlaceBubble();
 }
 
 function handleCanvasTap(sx, sy) {
@@ -1340,6 +1346,7 @@ function applyState(data) {
   const lines = [...(data.logs || [])].reverse().slice(0, 4);
   toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
   render25D();
+  tutPlaceBubble();
 }
 
 async function submitReg() {
@@ -1474,6 +1481,7 @@ function tutSetStep(i) {
   if (st.spawn === "raidConvoy") tutSpawnConvoy(120, 12000, 80000);
   if (st.spawn === "attackCapital") tutSpawnConvoy(60, 20000, 120000);
   render25D();
+  requestAnimationFrame(tutPlaceBubble);
 }
 
 // 刷一支演示敌军车队（从地图边缘打向玩家的都城）
@@ -1488,6 +1496,77 @@ function tutSpawnConvoy(dur, bing, liang) {
     toX: cap.x, toZ: cap.z, via: [], start: now, dur,
     bing, liang, targetCity: cap.city });
   S.logs.push({ text: `⚔️ 演示·演 出兵来袭【${cap.city}】！` });
+}
+
+// 车队当前世界位置（与 drawConvoys 同一插值逻辑）
+function tutConvoyPos(cv) {
+  const now = Date.now() / 1000;
+  const prog = cv.dur > 0 ? Math.max(0, Math.min(1, (now - cv.start) / cv.dur)) : 0;
+  const pts = [{ x: cv.fromX, z: cv.fromZ }].concat(cv.via || []).concat([{ x: cv.toX, z: cv.toZ }]);
+  let tot = 0;
+  const seg = [];
+  for (let i = 1; i < pts.length; i++) { const l = Math.hypot(pts[i].x - pts[i-1].x, pts[i].z - pts[i-1].z); seg.push(l); tot += l; }
+  let d = prog * tot;
+  for (let i = 0; i < seg.length; i++) {
+    if (d <= seg[i] || i === seg.length - 1) {
+      const t = seg[i] > 0 ? d / seg[i] : 0;
+      return { x: pts[i].x + (pts[i+1].x - pts[i].x) * Math.min(1, t), z: pts[i].z + (pts[i+1].z - pts[i].z) * Math.min(1, t) };
+    }
+    d -= seg[i];
+  }
+  return pts[0];
+}
+
+// 当前步骤气泡要指向的目标（屏幕坐标）
+function tutAnchorPos() {
+  const st = TUT_STEPS[tutStep] || {};
+  const w = window.innerWidth, h = window.innerHeight;
+  // 高亮按钮 → 锚在按钮上
+  if (st.hl) {
+    const el = document.getElementById(st.hl);
+    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom }; }
+  }
+  // 世界坐标目标 → 投影
+  const S = tutState;
+  if (S) {
+    let wp = null;
+    if (st.key === "waitbuild") { const n = S.nodes.find(n => n.building) || S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
+    else if (st.key === "capital") { const n = S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
+    else if (st.key === "attack") { const n = S.nodes.find(n => n.country !== S.me.country); if (n) wp = n; }
+    else if (st.key === "watch" || st.key === "raid") { const c = S.convoys.find(c => c.country !== S.me.country) || S.convoys[0]; if (c) wp = tutConvoyPos(c); }
+    else if (st.key === "flee") { const n = S.nodes.find(n => n.country === S.me.country && !n.isCapital) || S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
+    if (wp) {
+      const p = worldTo25D(wp.x, 1.6, wp.z, w, h);
+      return { x: p.sx, y: p.sy };
+    }
+  }
+  return { x: w / 2, y: h * 0.38, center: true };
+}
+
+function tutPlaceBubble() {
+  if (!tutMode) return;
+  const el = document.getElementById("tut-panel");
+  const arrow = document.getElementById("tut-arrow");
+  if (!el || el.style.display === "none") return;
+  const a = tutAnchorPos();
+  const bw = el.offsetWidth, bh = el.offsetHeight;
+  const W = window.innerWidth, H = window.innerHeight;
+  let x = a.x - bw / 2, y, dir = null;
+  if (a.center) {
+    x = a.x - bw / 2; y = a.y - bh / 2;
+  } else {
+    // 默认气泡放目标下方；放不下则放上方
+    y = a.y + 16;
+    if (y + bh > H - 10) { y = a.y - bh - 16; dir = "down"; } else { dir = "up"; }
+  }
+  x = Math.max(8, Math.min(W - bw - 8, x));
+  y = Math.max(8, Math.min(H - bh - 8, y));
+  el.style.left = x + "px";
+  el.style.top = y + "px";
+  if (!dir) { arrow.style.display = "none"; return; }
+  arrow.style.display = "block";
+  arrow.className = "tut-arrow " + dir;
+  arrow.style.left = Math.max(14, Math.min(bw - 26, a.x - x)) + "px";
 }
 
 function tutNext() {
