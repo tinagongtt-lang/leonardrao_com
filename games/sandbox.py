@@ -183,7 +183,15 @@ def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
         br = _find_bridge(s["mx"], s["mz"]) if use_bridges else None
         if br and br["id"] not in {b["id"] for b in used}:
             used.append(br)
-            via.append({"x": br["x"], "z": br["z"]})
+            # 经由点为桥的两端：近端上桥、远端下桥
+            bd = br.get("dir") or [1, 0]
+            bs = br.get("span") or 1.4
+            eA = {"x": round(br["x"] - bd[0] * bs, 2), "z": round(br["z"] - bd[1] * bs, 2)}
+            eB = {"x": round(br["x"] + bd[0] * bs, 2), "z": round(br["z"] + bd[1] * bs, 2)}
+            prev = via[-1] if via else {"x": fx, "z": fz}
+            if math.hypot(eB["x"] - prev["x"], eB["z"] - prev["z"]) < math.hypot(eA["x"] - prev["x"], eA["z"] - prev["z"]):
+                eA, eB = eB, eA
+            via += [eA, eB]
         elif not br:
             bl_m = s["len"] * METERS_PER_UNIT
             bridge_secs += bl_m * BRIDGE_SEC_PER_M
