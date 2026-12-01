@@ -128,9 +128,26 @@ def _crossings_on_leg(fx, fz, tx, tz, flat):
             "kind": kind,
             "mx": fx + (tx - fx) * (t0 + t1) / 2,
             "mz": fz + (tz - fz) * (t0 + t1) / 2,
+            "x0": fx + (tx - fx) * t0, "z0": fz + (tz - fz) * t0,
+            "x1": fx + (tx - fx) * t1, "z1": fz + (tz - fz) * t1,
             "len": dist * (t1 - t0),
         })
     return out
+
+
+def _to_land_towards(x, z, tx, tz, flat):
+    """从水上的点朝目标方向走，踏上第一块陆地即返回。"""
+    dx, dz = tx - x, tz - z
+    n = math.hypot(dx, dz)
+    if n <= 0:
+        return x, z
+    dx, dz = dx / n, dz / n
+    d = 0.25
+    while d <= n + 2.0:
+        if _elev_at(x + dx * d, z + dz * d, flat) >= WATER_ELEV:
+            return x + dx * d, z + dz * d
+        d += 0.25
+    return x, z
 
 
 def _find_bridge(x, z):
@@ -161,59 +178,98 @@ def _water_extent(x, z, dx, dz, flat):
 
 
 def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
-    """分析行军/迁都路线：过河绕行已建桥或现场搭桥，翻山加时。
+    """分析行军/迁都路线：逐段分析，过河绕行已建桥或现场搭桥，翻山加时。
 
+    腿队列迭代：每段若无可用桥则定案（水段搭桥、山地加时）；
+    有可用桥则拆成 上桥前→桥面→下桥后 三条腿继续分析，
+    保证绕行后仍然避开其余水域。
     返回 {path, dist, bridge_secs, mountain_len, used, built, planned}
     planned：部队要搭的桥（带抵达时刻比例），军队到了过河点才落图。
     """
     flat = _flat_points()
-    segs = _crossings_on_leg(fx, fz, tx, tz, flat)
-    waters = [s for s in segs if s["kind"] == "water"]
-    mountain_len = sum(s["len"] for s in segs if s["kind"] == "mountain")
     bridge_secs = 0.0
+    mountain_len = 0.0
     used, built, planned = [], [], []
-    straight = math.hypot(tx - fx, tz - fz) or 1.0
-    # 行军方向 → 行军桥顺路线方向
-    ux, uz = (tx - fx) / straight, (tz - fz) / straight
+    used_ids = set()
+    entries = []  # (计划桥, 入水口点)
+    legs = [(fx, fz, tx, tz, False)]  # (ax,az,bx,bz,是否桥面段)
+    path = [{"x": round(fx, 2), "z": round(fz, 2)}]
+    guard = 0
+    while legs and guard < 80:
+        guard += 1
+        ax, az, bx, bz, on_bridge = legs.pop(0)
+        segs = [] if on_bridge else _crossings_on_leg(ax, az, bx, bz, flat)
+        waters = [s for s in segs if s["kind"] == "water" and s["len"] > 0.3]
 
-    # 沿行进方向排列过河点，逐段决定走桥还是搭桥
-    mid_t = lambda s: math.hypot(s["mx"] - fx, s["mz"] - fz)
-    via = []
-    for s in sorted(waters, key=mid_t):
-        br = _find_bridge(s["mx"], s["mz"]) if use_bridges else None
-        if br and br["id"] not in {b["id"] for b in used}:
+        chosen = None
+        if use_bridges and waters:
+            cand = []
+            for s in waters:
+                b = _find_bridge(s["mx"], s["mz"])
+                if b and b["id"] not in used_ids:
+                    cand.append((math.hypot(s["mx"] - ax, s["mz"] - az), s, b))
+            if cand:
+                cand.sort(key=lambda x: x[0])
+                _, chosen, br = cand[0]
+        if chosen:
             used.append(br)
-            # 经由点为桥的两端：近端上桥、远端下桥
+            used_ids.add(br["id"])
             bd = br.get("dir") or [1, 0]
             bs = br.get("span") or 1.4
             eA = {"x": round(br["x"] - bd[0] * bs, 2), "z": round(br["z"] - bd[1] * bs, 2)}
             eB = {"x": round(br["x"] + bd[0] * bs, 2), "z": round(br["z"] + bd[1] * bs, 2)}
-            prev = via[-1] if via else {"x": fx, "z": fz}
-            if math.hypot(eB["x"] - prev["x"], eB["z"] - prev["z"]) < math.hypot(eA["x"] - prev["x"], eA["z"] - prev["z"]):
+            if math.hypot(eB["x"] - ax, eB["z"] - az) < math.hypot(eA["x"] - ax, eA["z"] - az):
                 eA, eB = eB, eA
-            via += [eA, eB]
-        elif not br:
-            bl_m = s["len"] * METERS_PER_UNIT
-            bridge_secs += bl_m * BRIDGE_SEC_PER_M
+            legs.insert(0, (eB["x"], eB["z"], bx, bz, False))
+            legs.insert(0, (eA["x"], eA["z"], eB["x"], eB["z"], True))
+            legs.insert(0, (ax, az, eA["x"], eA["z"], False))
+            continue
+
+        # 定案此段：山地加时，水段搭桥 + 经由点出入水口
+        mountain_len += sum(s["len"] for s in segs if s["kind"] == "mountain")
+        ldx, ldz = bx - ax, bz - az
+        nl = math.hypot(ldx, ldz) or 1
+        lux, luz = ldx / nl, ldz / nl
+        for s in waters:
+            ex0, ez0 = _to_land_towards(s["x0"], s["z0"], s["x0"] - lux * 10, s["z0"] - luz * 10, flat)
+            ex1, ez1 = _to_land_towards(s["x1"], s["z1"], s["x1"] + lux * 10, s["z1"] + luz * 10, flat)
+            bridge_secs += s["len"] * METERS_PER_UNIT * BRIDGE_SEC_PER_M
+            entry = {"x": round(ex0, 2), "z": round(ez0, 2)}
+            exit_ = {"x": round(ex1, 2), "z": round(ez1, 2)}
             if builder:
+                cx, cz = (ex0 + ex1) / 2, (ez0 + ez1) / 2
                 nb = {
-                    "id": secrets.token_hex(5),
-                    "x": round(s["mx"], 2), "z": round(s["mz"], 2),
-                    "dir": [round(ux, 4), round(uz, 4)],
-                    # 桥跨 = 实测水宽/2 + 富余，按真实河宽/湖宽/溪宽
-                    "span": round(max(0.6, min(5.0, s["len"] / 2 + 0.3)), 2),
+                    "id": secrets.token_hex(5), "x": round(cx, 2), "z": round(cz, 2),
+                    "dir": [round(lux, 4), round(luz, 4)],
+                    "span": round(max(0.6, math.hypot(ex1 - ex0, ez1 - ez0) / 2 + 0.15), 2),
                     "country": builder, "name": "行军桥",
-                    "frac": mid_t(s) / straight,
                 }
                 planned.append(nb)
                 built.append(nb)
-            via.append({"x": round(s["mx"], 2), "z": round(s["mz"], 2)})
+                entries.append((nb, entry))
+            for v in (entry, exit_):
+                last = path[-1]
+                if math.hypot(v["x"] - last["x"], v["z"] - last["z"]) > 0.3:
+                    path.append(v)
+        last = path[-1]
+        if math.hypot(bx - last["x"], bz - last["z"]) > 0.3:
+            path.append({"x": round(bx, 2), "z": round(bz, 2)})
 
-    # 经由点折线路径 + 新距离
-    path = [{"x": fx, "z": fz}] + via + [{"x": tx, "z": tz}]
+    if math.hypot(path[-1]["x"] - tx, path[-1]["z"] - tz) > 0.3:
+        path.append({"x": round(tx, 2), "z": round(tz, 2)})
     dist = 0.0
+    cum = [0.0]
     for i in range(1, len(path)):
         dist += math.hypot(path[i]["x"] - path[i - 1]["x"], path[i]["z"] - path[i - 1]["z"])
+        cum.append(dist)
+    # 计划桥抵达时刻比例 = 沿最终路径走到入水口的比例
+    for nb, entry in entries:
+        bi, bd_ = 0, None
+        for i, p in enumerate(path):
+            dd = math.hypot(p["x"] - entry["x"], p["z"] - entry["z"])
+            if bd_ is None or dd < bd_:
+                bd_, bi = dd, i
+        nb["frac"] = (cum[bi] / dist) if dist > 0 else 1.0
     return {
         "path": path, "dist": dist,
         "bridge_secs": bridge_secs, "mountain_len": mountain_len,
@@ -290,7 +346,7 @@ def push_event(text, target="ALL"):
         del event_logs[:200]
 
 
-def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, dur=0):
+def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, dur=0, via=None):
     march_trails.append({
         "id": event_seq,
         "fromCountry": from_c,
@@ -301,6 +357,7 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
         "toCity": to_city,
         "toX": to_pos["x"],
         "toZ": to_pos["z"],
+        "via": via or [],
         "color": color,
         "day": day,
         "start": _now(),
@@ -832,6 +889,7 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
         country, src_city or country, src_pos,
         target_c, target_city, dst_pos,
         p.get("color", "#3b82f6"), secs,
+        via=route["path"][1:-1],
     )
 
 

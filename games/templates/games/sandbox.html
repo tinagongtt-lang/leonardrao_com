@@ -610,9 +610,12 @@ function drawMarchTrails(ctx, nowSec, w, h) {
   const trails = (state && state.trails) || [];
   for (let i = 0; i < trails.length; i++) {
     const tr = trails[i];
-    const p1 = worldTo25D(tr.fromX, 0.25, tr.fromZ, w, h);
-    const p2 = worldTo25D(tr.toX, 0.25, tr.toZ, w, h);
     const col = tr.color || "#f97316";
+    // 路径：起点 → 经由点（桥端/水口）→ 终点
+    const pts = [{ x: tr.fromX, z: tr.fromZ }]
+      .concat(tr.via || [])
+      .concat([{ x: tr.toX, z: tr.toZ }]);
+    const spts = pts.map(p => worldTo25D(p.x, 0.25, p.z, w, h));
 
     ctx.save();
     ctx.strokeStyle = col;
@@ -620,13 +623,14 @@ function drawMarchTrails(ctx, nowSec, w, h) {
     ctx.setLineDash([8, 6]);
     ctx.lineDashOffset = -(nowSec * 28);
     ctx.beginPath();
-    ctx.moveTo(p1.sx, p1.sy);
-    ctx.lineTo(p2.sx, p2.sy);
+    ctx.moveTo(spts[0].sx, spts[0].sy);
+    for (let j = 1; j < spts.length; j++) ctx.lineTo(spts[j].sx, spts[j].sy);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // 终点箭头
-    const ang = Math.atan2(p2.sy - p1.sy, p2.sx - p1.sx);
+    // 终点箭头沿最后一段方向
+    const a2 = spts[spts.length - 2], p2 = spts[spts.length - 1];
+    const ang = Math.atan2(p2.sy - a2.sy, p2.sx - a2.sx);
     const headLen = 11;
     ctx.fillStyle = col;
     ctx.beginPath();
@@ -636,15 +640,30 @@ function drawMarchTrails(ctx, nowSec, w, h) {
     ctx.closePath();
     ctx.fill();
 
-    // 沿行军连线推进的光点：有真实行程时长时按进度走
+    // 沿行军连线推进的光点：按路径长度插值
     const nowReal = Date.now() / 1000;
     const t = tr.dur
       ? Math.max(0, Math.min(1, (nowReal - tr.start) / tr.dur))
       : ((nowSec * 0.45 + i * 0.27) % 1 + 1) % 1;
-    const mx = p1.sx + (p2.sx - p1.sx) * t;
-    const my = p1.sy + (p2.sy - p1.sy) * t;
+    let tot = 0;
+    const segLen = [];
+    for (let j = 1; j < pts.length; j++) {
+      const l = Math.hypot(pts[j].x - pts[j - 1].x, pts[j].z - pts[j - 1].z);
+      segLen.push(l); tot += l;
+    }
+    let d = t * tot, wx = pts[0].x, wz = pts[0].z;
+    for (let j = 0; j < segLen.length; j++) {
+      if (d <= segLen[j] || j === segLen.length - 1) {
+        const tt = segLen[j] > 0 ? d / segLen[j] : 0;
+        wx = pts[j].x + (pts[j + 1].x - pts[j].x) * Math.min(1, tt);
+        wz = pts[j].z + (pts[j + 1].z - pts[j].z) * Math.min(1, tt);
+        break;
+      }
+      d -= segLen[j];
+    }
+    const mp = worldTo25D(wx, 0.25, wz, w, h);
     ctx.beginPath();
-    ctx.arc(mx, my, 4.5, 0, Math.PI * 2);
+    ctx.arc(mp.sx, mp.sy, 4.5, 0, Math.PI * 2);
     ctx.fillStyle = "#fde047";
     ctx.fill();
     ctx.strokeStyle = "#0f172a";
