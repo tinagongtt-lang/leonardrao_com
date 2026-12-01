@@ -1347,6 +1347,15 @@ function applyState(data) {
   toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
   render25D();
   tutPlaceBubble();
+
+  // 玩过就记住（含存档被重置后再进）
+  if (!tutMode && data.registered) localStorage.setItem("sandbox_played", "1");
+  // 首次进入且从未玩过 → 自动弹出教程
+  if (!tutMode && !data.registered && !token
+      && !localStorage.getItem("sandbox_played")
+      && !localStorage.getItem("sandbox_tut_done")) {
+    startTut();
+  }
 }
 
 async function submitReg() {
