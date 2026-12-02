@@ -320,6 +320,17 @@ def sandbox_api_action(request):
                 pass
         elif act == 'raid':
             sandbox.action_raid_convoy(c, str(body.get('task_id', '')))
+        elif act == 'mine':
+            try:
+                sandbox.action_send_miners(c, body.get('x'), body.get('z'), int(body.get('miners', 0)))
+            except (TypeError, ValueError):
+                pass
+        elif act == 'recall_mine':
+            sandbox.action_recall_mine(c, str(body.get('mine_id', '')))
+        elif act == 'raid_mine':
+            sandbox.action_raid_mine(c, str(body.get('mine_id', '')))
+        elif act == 'sell_ore':
+            sandbox.action_sell_ore(c)
         elif act == 'destroy_bridge':
             sandbox.action_destroy_bridge(c, str(body.get('bridge_id', '')))
         elif act == 'next_day':

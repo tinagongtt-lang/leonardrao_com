@@ -106,6 +106,8 @@
     <div class="hud-group">
       <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
       <button id="btn-bridge" type="button" class="teal" onclick="toggleBridgeMode()">搭桥</button>
+      <button id="btn-mine" type="button" class="amber" onclick="toggleMineMode()">挖矿</button>
+      <button type="button" class="gray" onclick="openOrePop()">矿仓</button>
       <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
       <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
@@ -201,6 +203,44 @@
     </div>
   </div>
 
+  <!-- 6a. 派矿工确认 -->
+  <div id="pop-mine" class="canvas-pop">
+    <div id="pop-mine-title" class="pop-title">在此采矿</div>
+    <div class="pop-row">
+      <input id="inp-mine-num" type="number" min="10" value="500" placeholder="矿工数" />
+      <button type="button" class="amber" onclick="confirmMine()">派出矿工</button>
+      <button type="button" class="gray" onclick="hidePops()">取消</button>
+    </div>
+  </div>
+
+  <!-- 6b. 己方矿队：撤回 -->
+  <div id="pop-mine-own" class="canvas-pop">
+    <div id="pop-mine-own-title" class="pop-title">我方矿队</div>
+    <div class="pop-row">
+      <button type="button" class="amber" onclick="confirmRecallMine()">撤回矿队（带矿回家）</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 6c. 敌方矿队：掠夺 -->
+  <div id="pop-mine-raid" class="canvas-pop">
+    <div id="pop-mine-raid-title" class="pop-title">掠夺矿队</div>
+    <div class="pop-row">
+      <button type="button" class="red" onclick="confirmRaidMine()">掠夺矿工（1 行动点 + 10 两）</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 6d. 矿仓 -->
+  <div id="pop-ore" class="canvas-pop">
+    <div class="pop-title">⛏ 矿仓</div>
+    <div id="ore-rows" style="font-size:12px;min-width:200px;"></div>
+    <div class="pop-row" style="margin-top:6px;">
+      <button type="button" class="green" onclick="sendAction('sell_ore', {}); hidePops();">全部出售</button>
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <!-- 6. 国力榜 -->
   <div id="pop-board" class="canvas-pop">
     <div class="pop-title">🏆 国力榜</div>
@@ -264,7 +304,10 @@ let buildMode = false;
 let exploredSet = null;   // null=无迷雾（旁观/教程）；Set=已探索格子 "gx,gz"
 let mmView = null;        // 小地图当前世界视野 {minX,minZ,span}
 let bridgeMode = false;
+let mineMode = false;
 let pendingSpot = null;
+let mineHitboxes = [];
+let pickedMine = null;
 let pickedOwn = null;
 let pickedEnemy = null;
 let pickedConvoy = null;
@@ -281,7 +324,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board"].forEach(id => {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -301,6 +344,7 @@ function placePop(popId, x, y) {
 function toggleBuildMode() {
   buildMode = !buildMode;
   if (buildMode && bridgeMode) toggleBridgeMode();
+  if (buildMode && mineMode) toggleMineMode();
   const btn = document.getElementById("btn-build");
   const cvs = document.getElementById("map25d");
   btn.classList.toggle("active", buildMode);
@@ -315,11 +359,27 @@ function toggleBuildMode() {
 function toggleBridgeMode() {
   bridgeMode = !bridgeMode;
   if (bridgeMode && buildMode) toggleBuildMode();
+  if (bridgeMode && mineMode) toggleMineMode();
   const btn = document.getElementById("btn-bridge");
   const cvs = document.getElementById("map25d");
   btn.classList.toggle("active", bridgeMode);
   cvs.classList.toggle("build-cursor", bridgeMode);
   if (!bridgeMode) {
+    pendingSpot = null;
+    hidePops();
+  }
+  render25D();
+}
+
+function toggleMineMode() {
+  mineMode = !mineMode;
+  if (mineMode && buildMode) toggleBuildMode();
+  if (mineMode && bridgeMode) toggleBridgeMode();
+  const btn = document.getElementById("btn-mine");
+  const cvs = document.getElementById("map25d");
+  btn.classList.toggle("active", mineMode);
+  cvs.classList.toggle("build-cursor", mineMode);
+  if (!mineMode) {
     pendingSpot = null;
     hidePops();
   }
@@ -454,6 +514,47 @@ function confirmUpgrade() {
   pickedOwn = null;
   hidePops();
   sendAction("upgrade_city", { target_city: city });
+}
+
+function confirmMine() {
+  if (!pendingSpot) return;
+  const n = parseInt(document.getElementById("inp-mine-num").value || "0", 10);
+  const spot = pendingSpot;
+  pendingSpot = null;
+  hidePops();
+  sendAction("mine", { x: spot.x, z: spot.z, miners: n });
+}
+
+function confirmRecallMine() {
+  if (!pickedMine) return;
+  sendAction("recall_mine", { mine_id: pickedMine.id });
+  pickedMine = null;
+  hidePops();
+}
+
+function confirmRaidMine() {
+  if (!pickedMine) return;
+  sendAction("raid_mine", { mine_id: pickedMine.id });
+  pickedMine = null;
+  hidePops();
+}
+
+function openOrePop() {
+  const ore = (state && state.me && state.me.ore) || {};
+  const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
+  const price = { stone: 0.1, copper: 3, silver: 1, gold: 10, diamond: 100 };
+  const keys = Object.keys(names);
+  let total = 0;
+  const rows = keys.map(k => {
+    const v = ore[k] || 0;
+    total += v * price[k];
+    return `<div style="display:flex;justify-content:space-between;padding:2px 0;">
+      <span>${names[k]}</span><span>${v} × ${price[k]} = ${(v * price[k]).toFixed(1)} 两</span></div>`;
+  }).join("");
+  document.getElementById("ore-rows").innerHTML = rows +
+    `<div style="border-top:1px solid rgba(148,163,184,0.3);margin-top:4px;padding-top:4px;display:flex;justify-content:space-between;font-weight:700;">
+      <span>合计</span><span>${total.toFixed(1)} 两</span></div>`;
+  placePop("pop-ore", window.innerWidth * 0.5 - 110, 74);
 }
 
 function confirmAttack() {
@@ -988,6 +1089,56 @@ function drawBridges(ctx, w, h) {
 }
 
 // 进行中的行军/迁都车队：虚线轨迹（绕桥走折线）+ 实时位置标记
+function drawMines(ctx, w, h) {
+  const mines = (state && state.mines) || [];
+  const meCountry = state && state.me ? state.me.country : "";
+  const now = Date.now() / 1000;
+  mineHitboxes = [];
+  for (const m of mines) {
+    const col = m.color || "#f59e0b";
+    let wx = m.x, wz = m.z, moving = false;
+    if (m.phase === "travel") {
+      const t = m.dur > 0 ? Math.max(0, Math.min(1, (now - m.start) / m.dur)) : 0;
+      wx = m.fromX + (m.x - m.fromX) * t; wz = m.fromZ + (m.z - m.fromZ) * t;
+      moving = true;
+    } else if (m.phase === "return") {
+      const t = m.dur > 0 ? Math.max(0, Math.min(1, (now - m.start) / m.dur)) : 0;
+      wx = m.x + (m.fromX - m.x) * t; wz = m.z + (m.fromZ - m.z) * t;
+      moving = true;
+    }
+    const p = worldTo25D(wx, 0.3, wz, w, h);
+    if (m.phase === "work") {
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, 11, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(120, 72, 20, 0.95)"; ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 2; ctx.stroke();
+      ctx.font = "11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fef3c7"; ctx.fillText("⛏", p.sx, p.sy + 0.5);
+      const left = m.workEnd ? Math.max(0, m.workEnd - now) : 0;
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, 15, -Math.PI / 2, -Math.PI / 2 + (1 - left / 90) * Math.PI * 2);
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.9)"; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.font = '10px "Microsoft YaHei", sans-serif';
+      const lbl = `⛏ ${m.country} · 矿 ${m.lootTotal}`;
+      const tw2 = ctx.measureText(lbl).width + 8;
+      ctx.fillStyle = "rgba(15,23,42,0.9)";
+      ctx.fillRect(p.sx - tw2 / 2, p.sy - 26, tw2, 13);
+      ctx.fillStyle = "#fde68a"; ctx.fillText(lbl, p.sx, p.sy - 19);
+    } else if (moving) {
+      const pts = m.phase === "travel"
+        ? [{ x: m.fromX, z: m.fromZ }, { x: m.x, z: m.z }]
+        : [{ x: m.x, z: m.z }, { x: m.fromX, z: m.fromZ }];
+      const spts = pts.map(q => worldTo25D(q.x, 0.3, q.z, w, h));
+      ctx.save(); ctx.setLineDash([4, 5]); ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.globalAlpha = 0.7;
+      ctx.beginPath(); ctx.moveTo(spts[0].sx, spts[0].sy); ctx.lineTo(spts[1].sx, spts[1].sy); ctx.stroke();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, 9, 0, Math.PI * 2);
+      ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.font = "10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = "#fff"; ctx.fillText("⛏", p.sx, p.sy + 0.5);
+    }
+    mineHitboxes.push({ sx: p.sx, sy: p.sy, r: 16, data: m, own: m.country === meCountry });
+  }
+}
+
 function drawConvoys(ctx, w, h) {
   const convoys = (state && state.convoys) || [];
   const meCountry = state && state.me ? state.me.country : "";
@@ -1193,7 +1344,7 @@ function render25D() {
 
   // 无限程序化地形（山坡/河流/湖泊/小溪），建城/搭桥模式加青色扫描网格
   drawTerrain(ctx, w, h);
-  if (buildMode || bridgeMode) {
+  if (buildMode || bridgeMode || mineMode) {
     ctx.strokeStyle = "rgba(34, 211, 238, 0.25)";
     ctx.lineWidth = 1;
     for (let g = -20; g <= 20; g += 2.5) {
@@ -1210,6 +1361,7 @@ function render25D() {
   drawMarchTrails(ctx, nowSec, w, h);
   drawBridges(ctx, w, h);
   drawConvoys(ctx, w, h);
+  drawMines(ctx, w, h);
 
   if (pendingSpot) {
     const spotE = elevAt(pendingSpot.x, pendingSpot.z, (state && state.nodes) || []);
@@ -1424,6 +1576,17 @@ function renderMinimap() {
     c2.beginPath(); c2.moveTo(a, b - 3.5); c2.lineTo(a + 3, b + 2.5); c2.lineTo(a - 3, b + 2.5); c2.closePath(); c2.fill();
     c2.strokeStyle = "rgba(255,255,255,0.7)"; c2.stroke();
   }
+  // 矿队
+  for (const m of (state.mines || [])) {
+    let wx = m.x, wz = m.z;
+    const now = Date.now() / 1000;
+    if (m.phase === "travel") { const t = m.dur > 0 ? Math.min(1, (now - m.start) / m.dur) : 1; wx = m.fromX + (m.x - m.fromX) * t; wz = m.fromZ + (m.z - m.fromZ) * t; }
+    else if (m.phase === "return") { const t = m.dur > 0 ? Math.min(1, (now - m.start) / m.dur) : 1; wx = m.x + (m.fromX - m.x) * t; wz = m.z + (m.fromZ - m.z) * t; }
+    if (m.country !== meC && !mmSeen(wx, wz, meC)) continue;
+    const [a, b] = px(wx, wz);
+    c2.fillStyle = "#fbbf24";
+    c2.fillRect(a - 2, b - 2, 4, 4);
+  }
   // 视口矩形（画布四角反投影）
   c2.strokeStyle = "rgba(255,255,255,0.85)";
   c2.lineWidth = 1.2;
@@ -1470,6 +1633,26 @@ function toggleMinimap() {
 function handleCanvasTap(sx, sy) {
   if (!state || !state.registered) return;
   const me = state.me;
+
+  // 矿队：己方撤回 / 敌方掠夺
+  for (const hb of mineHitboxes) {
+    if (Math.hypot(sx - hb.sx, sy - hb.sy) <= hb.r) {
+      pickedMine = hb.data;
+      const phaseTxt = { travel: "赶路中", work: "采矿中", return: "返程中" }[hb.data.phase] || "";
+      if (hb.own) {
+        document.getElementById("pop-mine-own-title").textContent =
+          `我方矿队（${phaseTxt} · ${Number(hb.data.miners).toLocaleString()} 人 · 矿 ${hb.data.lootTotal}）`;
+        placePop("pop-mine-own", sx + 10, sy - 10);
+      } else {
+        const en = (state.enemies || []).find(e => e.country === hb.data.country);
+        const off = en && en.online === false ? "（离线·不可掠夺）" : "";
+        document.getElementById("pop-mine-raid-title").textContent =
+          `掠夺 ${hb.data.guohao}·${hb.data.country} 的矿队（${phaseTxt} · 矿 ${hb.data.lootTotal}）${off}`;
+        placePop("pop-mine-raid", sx + 10, sy - 10);
+      }
+      return;
+    }
+  }
 
   // 敌方行军车队：劫粮乱军
   for (const hb of convoyHitboxes) {
@@ -1529,6 +1712,15 @@ function handleCanvasTap(sx, sy) {
     document.getElementById("pop-build-title").textContent = `建城坐标 (${gz.x}, ${gz.z})`;
     placePop("pop-build", sx + 10, sy - 10);
     document.getElementById("inp-build-name").focus();
+    render25D();
+  } else if (mineMode) {
+    const gz = screenTo25DGround(sx, sy, window.innerWidth, window.innerHeight);
+    pendingSpot = gz;
+    const e = elevAt(gz.x, gz.z, (state && state.nodes) || []);
+    const hint = e < 0 ? " ⚠ 水面不能采矿" : (e >= 100 ? " ⛰ 山地富矿 ×2" : "");
+    document.getElementById("pop-mine-title").textContent =
+      `采矿坐标 (${gz.x}, ${gz.z})${hint}`;
+    placePop("pop-mine", sx + 10, sy - 10);
     render25D();
   } else if (bridgeMode) {
     const gz = screenTo25DGround(sx, sy, window.innerWidth, window.innerHeight);
@@ -1709,7 +1901,7 @@ function startTut() {
   if (tutMode) return;
   localStorage.setItem("sandbox_tut_done", "1");  // 弹出过即算看过，断线重进不再弹
   hidePops();
-  buildMode = false; bridgeMode = false; pendingSpot = null;
+  buildMode = false; bridgeMode = false; mineMode = false; pendingSpot = null;
   document.getElementById("btn-build").classList.remove("active");
   document.getElementById("btn-bridge").classList.remove("active");
   // 换一张随机地图 + 假状态（不碰真实数据）
@@ -2023,7 +2215,7 @@ function exitTut() {
   document.getElementById("tut-panel").style.display = "none";
   document.querySelectorAll(".tut-glow").forEach(el => el.classList.remove("tut-glow"));
   hidePops();
-  buildMode = false; bridgeMode = false; pendingSpot = null;
+  buildMode = false; bridgeMode = false; mineMode = false; pendingSpot = null;
   localStorage.setItem("sandbox_tut_done", "1");
   state = null;
   sync(true);

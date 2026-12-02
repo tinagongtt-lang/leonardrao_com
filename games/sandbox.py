@@ -12,6 +12,7 @@ march_trails = []
 pending = []          # 延迟任务：建城/迁都/行军
 bridges = []          # 桥梁：{id, x, z, country, name}
 city_levels = {}      # 城名 -> 等级 1县城/2郡城/3王城（被占领后保留）
+mines = []            # 矿队：{id,country,x,z,fromX,fromZ,miners,loot,phase,start,dur}
 event_seq = 0
 day = 1
 
@@ -54,6 +55,16 @@ OFFLINE_GRACE = 30.0     # 断线宽限秒数，防瞬断被当成离线
 LEVEL_NAMES = {1: "县城", 2: "郡城", 3: "王城"}
 LEVEL_MULT = {1: 1.0, 2: 1.3, 3: 1.6}
 UPGRADE_COST = {2: (200, 2, 60), 3: (500, 3, 120)}
+
+# 挖矿：产出概率与售价（两/单位）；矿工去程速度同迁都车队
+ORE_TYPES = ["stone", "copper", "silver", "gold", "diamond"]
+ORE_NAMES = {"stone": "石头", "copper": "铜", "silver": "银", "gold": "金", "diamond": "钻石"}
+ORE_ROLL = [("stone", 0.80), ("copper", 0.15), ("silver", 0.0299), ("gold", 0.02), ("diamond", 0.0001)]
+ORE_PRICE = {"stone": 0.1, "copper": 3, "silver": 1, "gold": 10, "diamond": 100}
+MINE_WORK_SECS = 90       # 驻扎采矿时长
+MINE_ROLL_SECS = 4        # 每个矿工每 4 秒产 1 单位
+MINE_MAX_PER_COUNTRY = 3
+MINE_MOUNTAIN_MULT = 2    # 山地（≥100m）产量翻倍
 
 
 def touch_online(tok, ch):
@@ -342,6 +353,7 @@ def ensure_loaded():
         pending.extend(d.get('pending', []))
         bridges.extend(d.get('bridges', []))
         city_levels.update(d.get('city_levels', {}))
+        mines.extend(d.get('mines', []))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -366,6 +378,7 @@ def save_state():
             'pending': pending,
             'bridges': bridges,
             'city_levels': city_levels,
+            'mines': mines,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -415,7 +428,7 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 
 def reset_whole_game():
-    global players, tokens, event_logs, march_trails, pending, bridges, city_levels, event_seq, day
+    global players, tokens, event_logs, march_trails, pending, bridges, city_levels, mines, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
@@ -423,6 +436,7 @@ def reset_whole_game():
     pending = []
     bridges = []
     city_levels = {}
+    mines = []
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
@@ -587,6 +601,62 @@ def _task_pos(t, now):
     return pts[0]["x"], pts[0]["z"]
 
 
+def update_mines(now):
+    """矿队状态机：travel→work（定时产矿）→return（带回矿石与矿工）。返回变化数。"""
+    changed = 0
+    for m in list(mines):
+        p = players.get(m["country"])
+        if not p or p.get("eliminated"):
+            mines.remove(m)
+            changed += 1
+            continue
+        if m["phase"] == "travel":
+            if now >= m["start"] + m["dur"]:
+                m["phase"] = "work"
+                m["work_end"] = now + MINE_WORK_SECS
+                m["next_roll"] = now + MINE_ROLL_SECS
+                push_event(f"⛏ {p['guohao']}·{m['country']} 的矿工抵达矿点，开始采矿。", "ALL")
+                changed += 1
+        elif m["phase"] == "work":
+            mult = m.get("mult", 1)
+            # 服务重启等情况下最多补算整个采矿期，防死循环
+            m["next_roll"] = max(m.get("next_roll", 0), m["work_end"] - MINE_WORK_SECS)
+            while m["next_roll"] <= now < m["work_end"]:
+                m["next_roll"] += MINE_ROLL_SECS
+                for _ in range(m["miners"] * mult):
+                    r = random.random()
+                    acc = 0.0
+                    for ot, pr in ORE_ROLL:
+                        acc += pr
+                        if r < acc:
+                            m["loot"][ot] = m["loot"].get(ot, 0) + 1
+                            break
+                changed += 1
+            if now >= m["work_end"]:
+                m["phase"] = "return"
+                m["start"] = now
+                changed += 1
+        elif m["phase"] == "return":
+            if now >= m["start"] + m["dur"]:
+                mines.remove(m)
+                ore = p.setdefault("ore", {})
+                tot = 0
+                for k, v in m["loot"].items():
+                    ore[k] = ore.get(k, 0) + v
+                    tot += v
+                p["bing"] += m["miners"]
+                push_event(
+                    f"⛏ {p['guohao']}·{m['country']} 矿工归来，带回 {tot} 单位矿石"
+                    f"（{_ore_brief(m['loot'])}）。", "ALL")
+                changed += 1
+    return changed
+
+
+def _ore_brief(loot):
+    parts = [f"{ORE_NAMES[k]}{v}" for k, v in loot.items() if v]
+    return "、".join(parts) if parts else "无"
+
+
 def update_exploration(now):
     """城池/行军车队/桥梁持续点亮周围迷雾，返回新增格子数。"""
     added = 0
@@ -604,6 +674,9 @@ def update_exploration(now):
         for b in bridges:
             if b.get("country") == c:
                 _explore_circle(expl, b["x"], b["z"], VISION_BRIDGE)
+        for m in mines:
+            if m["country"] == c:
+                _explore_circle(expl, m["x"], m["z"], VISION_CONVOY)
         added += len(expl) - before
     return added
 
@@ -652,7 +725,7 @@ def _start_ticker():
         while True:
             time.sleep(0.5)
             with lock:
-                n = process_pending() + update_exploration(_now())
+                n = process_pending() + update_exploration(_now()) + update_mines(_now())
             if n:
                 save_state()
                 try:
@@ -742,7 +815,7 @@ def register(name, guohao, country, title, old_tok=None):
         "color": color, "capital": None, "cities": [], "city_positions": {},
         "bing": 6000, "sword": 7000, "horse": 6758,
         "gold": 100, "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
-        "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0,
+        "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {},
     }
     tok = secrets.token_hex(16)
     tokens[tok] = country
@@ -1078,6 +1151,115 @@ def action_raid_convoy(country, task_id):
     )
 
 
+MINE_MAX_MINERS = 2000
+
+
+def _flat_nodes():
+    return [pos for info in players.values() for pos in info["city_positions"].values()]
+
+
+def action_send_miners(country, x, z, miners):
+    """派矿工去指定地点采矿：行军抵达后驻扎采 90 秒，然后自动回城结矿。"""
+    p = players[country]
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法派矿工。", country)
+        return
+    miners = int(miners or 0)
+    if miners < 10 or miners > MINE_MAX_MINERS or p["bing"] < miners:
+        push_event(f"❌ 矿工需 10~{MINE_MAX_MINERS} 且不超过现有兵力。", country)
+        return
+    if len([m for m in mines if m["country"] == country]) >= MINE_MAX_PER_COUNTRY:
+        push_event(f"❌ 最多同时 {MINE_MAX_PER_COUNTRY} 支矿队。", country)
+        return
+    try:
+        fx, fz = float(x), float(z)
+    except (TypeError, ValueError):
+        return
+    e = _elev_at(fx, fz, _flat_nodes())
+    if e < WATER_ELEV:
+        push_event("❌ 水面不能采矿。", country)
+        return
+    src_city = p["capital"] or (p["cities"][0] if p["cities"] else None)
+    src_pos = p["city_positions"].get(src_city, {"x": 0.0, "z": 0.0}) if src_city else {"x": 0.0, "z": 0.0}
+    dist = math.hypot(fx - src_pos["x"], fz - src_pos["z"])
+    dur = max(8.0, min(200.0, dist * MOVE_PER_UNIT))
+    mult = MINE_MOUNTAIN_MULT if e >= 100 else 1
+    mines.append({
+        "id": secrets.token_hex(5), "country": country,
+        "fromX": src_pos["x"], "fromZ": src_pos["z"], "x": round(fx, 2), "z": round(fz, 2),
+        "miners": miners, "loot": {}, "phase": "travel",
+        "start": _now(), "dur": dur, "mult": mult,
+    })
+    p["bing"] -= miners
+    p["ap"] -= 1
+    push_event(
+        f"⛏ {p['guohao']}·{country} 派出 {miners:,} 名矿工前往 ({fx:.0f},{fz:.0f}) 采矿"
+        f"{'（山地富矿 ×2）' if mult > 1 else ''}，行程约 {dur:.0f} 秒。", "ALL")
+
+
+def action_recall_mine(country, mine_id):
+    """撤回己方矿队：带上已采的矿即刻返程。"""
+    p = players[country]
+    m = next((m for m in mines if m["id"] == mine_id), None)
+    if not m or m["country"] != country or p.get("eliminated"):
+        push_event("❌ 矿队无效。", country)
+        return
+    if m["phase"] == "return":
+        return
+    m["phase"] = "return"
+    m["start"] = _now()
+    push_event(f"⛏ {country} 的矿队提前返程。", "ALL")
+
+
+def action_raid_mine(country, mine_id):
+    """掠夺他国矿队：抢走全部存矿，矿工逃散回家。耗 1 行动点 + 10 两。"""
+    p = players[country]
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法掠夺。", country)
+        return
+    if p["gold"] < RAID_GOLD:
+        push_event(f"❌ 银两不足，掠夺需 {RAID_GOLD} 两。", country)
+        return
+    m = next((m for m in mines if m["id"] == mine_id), None)
+    if not m:
+        push_event("❌ 该矿队已不在。", country)
+        return
+    if m["country"] == country:
+        push_event("❌ 不能掠夺己方矿队。", country)
+        return
+    if not is_online(m["country"]):
+        push_event(f"❌ {m['country']} 不在线，无法掠夺。", country)
+        return
+    ore = p.setdefault("ore", {})
+    tot = 0
+    for k, v in m["loot"].items():
+        ore[k] = ore.get(k, 0) + v
+        tot += v
+    tp = players.get(m["country"])
+    if tp:
+        tp["bing"] += m["miners"]   # 矿工逃回
+    mines.remove(m)
+    p["ap"] -= 1
+    p["gold"] -= RAID_GOLD
+    push_event(
+        f"🔥 {p['guohao']}·{country} 掠夺了 {m['country']} 的矿队！"
+        f"抢走 {tot} 单位矿石（{_ore_brief(m['loot'])}），矿工四散逃回。", "ALL")
+
+
+def action_sell_ore(country):
+    """矿仓全部出售换银两。"""
+    p = players[country]
+    ore = p.setdefault("ore", {})
+    if p.get("eliminated") or not any(ore.values()):
+        push_event("❌ 矿仓空空如也。", country)
+        return
+    total = sum(ORE_PRICE.get(k, 0) * v for k, v in ore.items())
+    brief = _ore_brief(ore)
+    p["gold"] += round(total, 2)
+    ore.clear()
+    push_event(f"💰 {p['guohao']}·{country} 售出全部矿石（{brief}），得银 {total:.1f} 两。", "ALL")
+
+
 def action_destroy_bridge(country, bridge_id):
     """拆除自己国家的桥。"""
     p = players[country]
@@ -1191,6 +1373,17 @@ def build_state_payload(tok):
             "liang": d.get("send_liang"),
             "targetCity": d.get("target_city") or d.get("target"),
         })
+    mines_out = []
+    for m in mines:
+        info = players.get(m["country"], {})
+        mines_out.append({
+            "id": m["id"], "country": m["country"], "guohao": info.get("guohao", ""),
+            "color": info.get("color", "#f59e0b"),
+            "fromX": m["fromX"], "fromZ": m["fromZ"], "x": m["x"], "z": m["z"],
+            "phase": m["phase"], "miners": m["miners"],
+            "start": m["start"], "dur": m["dur"],
+            "workEnd": m.get("work_end"), "lootTotal": sum(m["loot"].values()),
+        })
     c = tokens.get(tok)
     if not tok or not c or c not in players:
         return {
@@ -1201,6 +1394,7 @@ def build_state_payload(tok):
             "nodes": build_scene_nodes(),
             "trails": live_trails,
             "convoys": convoys,
+            "mines": mines_out,
             "bridges": bridges,
             "board": build_board(),
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
@@ -1238,6 +1432,7 @@ def build_state_payload(tok):
             "bing": p["bing"],
             "gold": p["gold"],
             "liang": p["liang"],
+            "ore": p.get("ore", {}),
         },
         "enemies": enemies,
         "explored": explored_out,
@@ -1245,6 +1440,7 @@ def build_state_payload(tok):
         "nodes": build_scene_nodes(),
         "trails": live_trails,
         "convoys": convoys,
+        "mines": mines_out,
         "bridges": bridges,
         "pending": [
             {"kind": t["kind"], "eta": max(0, int(t["finish"] - _now())), "data": t["data"]}
