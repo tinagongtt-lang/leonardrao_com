@@ -292,6 +292,8 @@ def sandbox_api_action(request):
             sandbox.action_build_bridge(c, body.get('x'), body.get('z'))
         elif act == 'set_capital':
             sandbox.action_set_capital(c, str(body.get('target_cap', '')))
+        elif act == 'upgrade_city':
+            sandbox.action_upgrade_city(c, str(body.get('target_city', '')))
         elif act == 'scout':
             sandbox.action_scout(c, str(body.get('target_c', '')))
         elif act == 'buy_liang':

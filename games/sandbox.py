@@ -11,6 +11,7 @@ event_logs = []
 march_trails = []
 pending = []          # 延迟任务：建城/迁都/行军
 bridges = []          # 桥梁：{id, x, z, country, name}
+city_levels = {}      # 城名 -> 等级 1县城/2郡城/3王城（被占领后保留）
 event_seq = 0
 day = 1
 
@@ -48,6 +49,11 @@ _exp_sig = {}            # tok -> 已推送的探索签名，避免每帧重发�
 online_channels = {}     # tok -> set(channel_name)：活跃的 WS 连接
 last_seen = {}           # country -> 最后一次活跃时间戳
 OFFLINE_GRACE = 30.0     # 断线宽限秒数，防瞬断被当成离线
+
+# 城池等级：县城→郡城→王城；守军防御加成、升级成本（银两, 行动点, 秒）
+LEVEL_NAMES = {1: "县城", 2: "郡城", 3: "王城"}
+LEVEL_MULT = {1: 1.0, 2: 1.3, 3: 1.6}
+UPGRADE_COST = {2: (200, 2, 60), 3: (500, 3, 120)}
 
 
 def touch_online(tok, ch):
@@ -335,6 +341,7 @@ def ensure_loaded():
         march_trails.extend(d.get('march_trails', []))
         pending.extend(d.get('pending', []))
         bridges.extend(d.get('bridges', []))
+        city_levels.update(d.get('city_levels', {}))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -358,6 +365,7 @@ def save_state():
             'march_trails': march_trails,
             'pending': pending,
             'bridges': bridges,
+            'city_levels': city_levels,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -407,13 +415,14 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 
 def reset_whole_game():
-    global players, tokens, event_logs, march_trails, pending, bridges, event_seq, day
+    global players, tokens, event_logs, march_trails, pending, bridges, city_levels, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
     march_trails = []
     pending = []
     bridges = []
+    city_levels = {}
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
@@ -462,7 +471,16 @@ def _resolve_task(t):
             name = f"{name}·{c}"
         p["cities"].append(name)
         p["city_positions"][name] = {"x": d["x"], "z": d["z"]}
+        city_levels.setdefault(name, 1)
         push_event(f"🏰 【{name}】建成（{c}）。", "ALL")
+
+    elif kind == "upgrade_city":
+        city = d["city"]
+        if city in p["cities"]:
+            city_levels[city] = d["level"]
+            push_event(f"🏯 {c} 的【{city}】升格为{LEVEL_NAMES[d['level']]}！", "ALL")
+        else:
+            push_event(f"❌ {c} 的【{city}】已失守，升级中止。", c)
 
     elif kind == "move_capital":
         target = d["target"]
@@ -487,7 +505,7 @@ def _resolve_task(t):
         cap_on_road = any(t2["kind"] == "move_capital" and t2["country"] == tc for t2 in pending)
         is_cap = target_city == tp["capital"] and not cap_on_road
         atk_s = send_bing * (send_liang / 2.0)
-        def_s = calc_def_score(tp, is_cap)
+        def_s = calc_def_score(tp, is_cap, city_levels.get(target_city, 1))
         if cap_on_road and target_city == tp["capital"]:
             push_event(f"🏃 {tc} 都城正在迁移路上，{p['guohao']}·{c} 未能直取王都！", "ALL")
         push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达 {tc}【{target_city}】，开战！", "ALL")
@@ -647,11 +665,11 @@ def _start_ticker():
     threading.Thread(target=loop, daemon=True).start()
 
 
-def calc_def_score(tp, is_capital):
+def calc_def_score(tp, is_capital, level=1):
     if tp["bing"] <= 0 or tp["liang"] <= 0:
         return 0.0
     supply_liang = min(tp["liang"], tp["bing"] * 5)
-    city_factor = 0.75 if is_capital else 0.5
+    city_factor = (0.75 if is_capital else 0.5) * LEVEL_MULT.get(level, 1.0)
     return tp["bing"] * (supply_liang / 2.0) * city_factor
 
 
@@ -809,6 +827,36 @@ def action_set_capital(country, target_cap):
     push_event(
         f"👑 {p['guohao']}·{country} 开始迁都【{target_cap}】，"
         f"行程 {route['dist']:.0f} 里{extra}，约 {secs:.0f} 秒后完成。", "ALL")
+
+
+def action_upgrade_city(country, target_city):
+    """升级城池：县城→郡城→王城，耗银+行动点，延时完工。被占领的城保留等级。"""
+    p = players[country]
+    target_city = (target_city or "").strip()
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+        push_event("❌ 当前无法升级城池。", country)
+        return
+    if target_city not in p["cities"]:
+        push_event("❌ 城池无效。", country)
+        return
+    lv = city_levels.get(target_city, 1)
+    if lv >= 3:
+        push_event(f"❌ 【{target_city}】已是王城，无法继续升级。", country)
+        return
+    if any(t["kind"] == "upgrade_city" and t["country"] == country
+           and t["data"].get("city") == target_city for t in pending):
+        push_event(f"❌ 【{target_city}】正在升级中。", country)
+        return
+    gold_cost, ap_cost, secs = UPGRADE_COST[lv + 1]
+    if p["gold"] < gold_cost or p["ap"] < ap_cost:
+        push_event(f"❌ 升级需 {gold_cost} 两 + {ap_cost} 行动点。", country)
+        return
+    p["gold"] -= gold_cost
+    p["ap"] -= ap_cost
+    schedule("upgrade_city", country, secs, {"city": target_city, "level": lv + 1})
+    push_event(
+        f"🏗️ {p['guohao']}·{country} 开始升级【{target_city}】"
+        f"为{LEVEL_NAMES[lv + 1]}，约 {secs} 秒后完工。", "ALL")
 
 
 def _route_note(route):
@@ -1069,6 +1117,7 @@ def build_scene_nodes():
                 "title": info["title"],
                 "city": city,
                 "isCapital": city == info["capital"],
+                "lv": city_levels.get(city, 1),
                 "bing": info["bing"],
                 "color": color,
                 "x": pos["x"],

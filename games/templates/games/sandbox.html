@@ -131,6 +131,7 @@
     <div id="pop-own-title" class="pop-title">我方城池</div>
     <div class="pop-row">
       <button type="button" class="green" onclick="confirmSetCapital()">设为都城 / 迁都</button>
+      <button type="button" class="gray" id="btn-upgrade" onclick="confirmUpgrade()">升级</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
     </div>
   </div>
@@ -406,6 +407,14 @@ function confirmSetCapital() {
   sendAction("set_capital", { target_cap: city });
 }
 
+function confirmUpgrade() {
+  if (!pickedOwn) return;
+  const city = pickedOwn.city;
+  pickedOwn = null;
+  hidePops();
+  sendAction("upgrade_city", { target_city: city });
+}
+
 function confirmAttack() {
   if (!pickedEnemy) return;
   const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10);
@@ -563,8 +572,29 @@ function drawHouse(ctx, x, z, size, roofColor, w, h) {
 }
 
 // 主城楼：梯形塔身 + 尖顶 + 窗洞，代替原来的圆点
+// 郡城/王城：城墙四角加角楼
+function drawCornerTurrets(ctx, x, z, baseR, wallH, color, w, h) {
+  for (let i = 0; i < 4; i++) {
+    const a = Math.PI / 4 + i * Math.PI / 2;
+    const tx = x + Math.cos(a) * baseR, tz = z + Math.sin(a) * baseR;
+    const pB = worldTo25D(tx, wallH * 0.9, tz, w, h);
+    const pT = worldTo25D(tx, wallH * 0.9 + 0.24, tz, w, h);
+    const s = Math.max(3, 0.09 * pB.scale);
+    ctx.beginPath();
+    ctx.moveTo(pB.sx - s, pB.sy); ctx.lineTo(pB.sx + s, pB.sy);
+    ctx.lineTo(pT.sx + s * 0.75, pT.sy); ctx.lineTo(pT.sx - s * 0.75, pT.sy);
+    ctx.closePath();
+    ctx.fillStyle = "#3f4a5a"; ctx.fill();
+    ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(pT.sx - s * 0.9, pT.sy); ctx.lineTo(pT.sx + s * 0.9, pT.sy); ctx.lineTo(pT.sx, pT.sy - s);
+    ctx.closePath();
+    ctx.fillStyle = color || "#3b82f6"; ctx.fill(); ctx.stroke();
+  }
+}
+
 function drawKeep(ctx, n, x, z, wallH, w, h) {
-  const tall = n.isCapital ? 0.72 : 0.48;
+  const tall = (n.isCapital ? 0.72 : 0.48) * (1 + ((n.lv || 1) - 1) * 0.16);
   const pB = worldTo25D(x, wallH, z, w, h);
   const pT = worldTo25D(x, wallH + tall, z, w, h);
   const s = Math.max(7, (n.isCapital ? 0.3 : 0.23) * pB.scale);
@@ -575,7 +605,7 @@ function drawKeep(ctx, n, x, z, wallH, w, h) {
   ctx.lineTo(pT.sx + s * 0.7, pT.sy);
   ctx.lineTo(pT.sx - s * 0.7, pT.sy);
   ctx.closePath();
-  ctx.fillStyle = n.isCapital ? "#92600b" : "#475569";
+  ctx.fillStyle = (n.isCapital || (n.lv || 1) >= 3) ? "#92600b" : "#475569";
   ctx.fill();
   ctx.strokeStyle = "#0f172a";
   ctx.lineWidth = 1.2;
@@ -1197,6 +1227,9 @@ function render25D() {
 
     drawTerritoryAura(ctx, n, w, h);
     drawCityWallBase(ctx, n.x, n.z, baseR, wallH, n.color, n.isCapital, w, h);
+    const nlv = n.lv || 1;
+    if (nlv >= 3) drawCityWallBase(ctx, n.x, n.z, baseR * 0.55, wallH * 0.7, "#a16207", n.isCapital, w, h);  // 王城：内城一圈
+    if (nlv >= 2) drawCornerTurrets(ctx, n.x, n.z, baseR, wallH, n.color, w, h);                            // 郡城+：四角楼
 
     // 城内小房子：按城名散列出 2-3 座，都城多一座
     const seed = hashStr(n.city || "城");
@@ -1223,7 +1256,7 @@ function render25D() {
 
     const flagTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35) + poleH + 0.35, n.z, w, h);
     const label = `${n.isCapital ? "👑 " : ""}${n.guohao}·${n.country} · ${n.city}`;
-    const subLabel = `兵 ${Number(n.bing || 0).toLocaleString()}`;
+    const subLabel = `兵 ${Number(n.bing || 0).toLocaleString()}${({ 2: " · 郡城", 3: " · 王城" })[n.lv || 1] || ""}`;
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
     const tw = Math.max(ctx.measureText(label).width, ctx.measureText(subLabel).width) + 16;
     const th = 34;
@@ -1428,13 +1461,21 @@ function handleCanvasTap(sx, sy) {
       const d = hb.data;
       if (d.country === me.country) {
         pickedOwn = d;
-        document.getElementById("pop-own-title").textContent = `我方【${d.city}】${d.isCapital ? "（都城）" : ""}`;
+        const lvName = { 1: "县城", 2: "郡城", 3: "王城" }[d.lv || 1];
+        document.getElementById("pop-own-title").textContent = `我方【${d.city}】· ${lvName}${d.isCapital ? "（都城）" : ""}`;
+        const ub = document.getElementById("btn-upgrade");
+        const upg = (state.pending || []).find(t => t.kind === "upgrade_city" && t.data && t.data.city === d.city);
+        const cost = { 1: "升郡城·200两", 2: "升王城·500两" }[d.lv || 1];
+        if (upg) { ub.disabled = true; ub.textContent = `升级中 ${upg.eta}s`; }
+        else if (!cost) { ub.disabled = true; ub.textContent = "已至王城"; }
+        else { ub.disabled = false; ub.textContent = cost; }
         placePop("pop-own", sx + 10, sy - 10);
       } else {
         pickedEnemy = d;
         const en = (state.enemies || []).find(e => e.country === d.country);
         const off = en && en.online === false ? "（离线·不可攻击）" : "";
-        document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${off}`;
+        const lvName = { 2: "·郡城", 3: "·王城" }[d.lv || 1] || "";
+        document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${lvName}${off}`;
         placePop("pop-enemy", sx + 10, sy - 10);
       }
       return;
@@ -1491,7 +1532,7 @@ function applyState(data) {
     const pendEl = document.getElementById("h-pending");
     const pend = data.pending || [];
     if (pend.length) {
-      const kindName = { build_city: "建城", move_capital: "迁都", march: "行军" };
+      const kindName = { build_city: "建城", move_capital: "迁都", march: "行军", upgrade_city: "升级" };
       pendEl.style.display = "";
       document.getElementById("h-pending-txt").textContent =
         pend.map(t => `${kindName[t.kind] || t.kind} ${t.eta}s`).join(" · ");
