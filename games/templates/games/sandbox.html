@@ -51,6 +51,12 @@
   .pop-title { font-size: 13px; font-weight: 700; margin-bottom: 8px; color: #f1f5f9; border-left: 3px solid #38bdf8; padding-left: 8px; }
 
   /* 底部战报条 */
+  .mm-box { position: fixed; right: 12px; bottom: 12px; z-index: 14; background: rgba(8, 13, 26, 0.82); border: 1px solid rgba(96, 165, 250, 0.4); border-radius: 12px; padding: 6px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); backdrop-filter: blur(6px); }
+  .mm-box.mm-hidden { display: none; }
+  .mm-box canvas { display: block; border-radius: 8px; cursor: crosshair; }
+  .mm-fold { position: absolute; top: 4px; right: 10px; width: 20px; height: 20px; background: rgba(15,23,42,0.85); border: 1px solid rgba(148,163,184,0.35); border-radius: 6px; color: #cbd5e1; font-size: 14px; line-height: 1; cursor: pointer; padding: 0; }
+  .mm-fold:hover { color: #fff; border-color: #60a5fa; }
+  .mm-open { position: fixed; right: 12px; bottom: 12px; z-index: 14; width: 40px; height: 40px; border-radius: 10px; border: 1px solid rgba(96,165,250,0.5); background: rgba(15,23,42,0.85); color: #e2e8f0; font-size: 18px; cursor: pointer; backdrop-filter: blur(6px); }
   .toast-strip { position: fixed; bottom: 12px; left: 12px; max-width: 540px; background: linear-gradient(160deg, rgba(30, 41, 59, 0.82), rgba(15, 23, 42, 0.78)); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 12px; padding: 8px 14px; font-size: 12px; color: #cbd5e1; z-index: 10; pointer-events: none; max-height: 92px; overflow: hidden; backdrop-filter: blur(8px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35); }
   .toast-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.6; }
   .toast-line:first-child { color: #e2e8f0; }
@@ -195,6 +201,13 @@
 
   <div id="toast-strip" class="toast-strip"></div>
 
+  <!-- 小地图（战争迷雾：只显示已探索区域） -->
+  <div id="minimap-box" class="mm-box">
+    <canvas id="minimap" width="172" height="172"></canvas>
+    <button type="button" class="mm-fold" onclick="toggleMinimap()" title="收起小地图">−</button>
+  </div>
+  <button id="mm-open" type="button" class="mm-open" onclick="toggleMinimap()" style="display:none;" title="小地图">🗺</button>
+
   <!-- 新手引导气泡（临时随机教程地图） -->
   <div id="tut-panel" class="tut-bubble" style="display:none;">
     <div id="tut-arrow" class="tut-arrow up" style="display:none;"></div>
@@ -237,6 +250,8 @@ let state = null;
 let lastSig = "";
 
 let buildMode = false;
+let exploredSet = null;   // null=无迷雾（旁观/教程）；Set=已探索格子 "gx,gz"
+let mmView = null;        // 小地图当前世界视野 {minX,minZ,span}
 let bridgeMode = false;
 let pendingSpot = null;
 let pickedOwn = null;
@@ -1241,7 +1256,142 @@ function render25D() {
 
   ctx.restore();
   tutPlaceBubble();
+  renderMinimap();
 }
+
+// ===== 小地图（战争迷雾）=====
+const MM_CELL = 6;  // 与后端 EXPLORE_CELL 一致
+
+function mmBandColor(e) {
+  if (e < 0) return "#2f6da3";
+  if (e < 100) { const t = e / 100; return `rgb(${68 - 14 * t | 0},${120 + 36 * t | 0},${66 - 8 * t | 0})`; }
+  if (e < 200) { const t = (e - 100) / 100; return `rgb(${160 + 70 * t | 0},${190 + 50 * t | 0},${155 + 85 * t | 0})`; }
+  return "#eef2f5";
+}
+
+function mmCellKey(x, z) { return Math.floor(x / MM_CELL) + "," + Math.floor(z / MM_CELL); }
+function mmSeen(x, z, meC) { return !exploredSet || exploredSet.has(mmCellKey(x, z)); }
+
+function renderMinimap() {
+  const box = document.getElementById("minimap-box");
+  if (!box || box.classList.contains("mm-hidden") || !state) return;
+  const cv = document.getElementById("minimap"), c2 = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  const nodes = state.nodes || [];
+  const meC = state.me ? state.me.country : null;
+
+  // 视野：探索格子 ∪ 己方城 ∪ 当前视图中心
+  let minX = 1e9, minZ = 1e9, maxX = -1e9, maxZ = -1e9;
+  const grow = (x, z) => { minX = Math.min(minX, x); minZ = Math.min(minZ, z); maxX = Math.max(maxX, x); maxZ = Math.max(maxZ, z); };
+  if (exploredSet) {
+    for (const k of exploredSet) {
+      const i = k.indexOf(",");
+      const gx = +k.slice(0, i), gz = +k.slice(i + 1);
+      grow(gx * MM_CELL, gz * MM_CELL); grow((gx + 1) * MM_CELL, (gz + 1) * MM_CELL);
+    }
+  }
+  for (const n of nodes) if (!exploredSet || n.country === meC) grow(n.x, n.z);
+  const gc = screenTo25DGround(window.innerWidth / 2, window.innerHeight / 2, window.innerWidth, window.innerHeight);
+  grow(gc.x, gc.z);
+  if (minX > maxX) { grow(-60, -60); grow(60, 60); }
+  const pad = 18; minX -= pad; minZ -= pad; maxX += pad; maxZ += pad;
+  const span = Math.max(maxX - minX, maxZ - minZ, 120);
+  const cx = (minX + maxX) / 2, cz = (minZ + maxZ) / 2;
+  minX = cx - span / 2; minZ = cz - span / 2;
+  mmView = { minX, minZ, span };
+  const s = W / span;
+  const px = (x, z) => [(x - minX) * s, (z - minZ) * s];
+
+  c2.fillStyle = "#05080f";
+  c2.fillRect(0, 0, W, H);
+  // 地形色块：迷雾模式只画已探索格；无迷雾画满视野
+  if (exploredSet) {
+    for (const k of exploredSet) {
+      const i = k.indexOf(",");
+      const gx = +k.slice(0, i), gz = +k.slice(i + 1);
+      const wx = (gx + 0.5) * MM_CELL, wz = (gz + 0.5) * MM_CELL;
+      c2.fillStyle = mmBandColor(elevAt(wx, wz, []));
+      const [a, b] = px(gx * MM_CELL, gz * MM_CELL);
+      c2.fillRect(a, b, MM_CELL * s + 0.5, MM_CELL * s + 0.5);
+    }
+  } else {
+    for (let x = minX; x < minX + span; x += MM_CELL) {
+      for (let z = minZ; z < minZ + span; z += MM_CELL) {
+        c2.fillStyle = mmBandColor(elevAt(x + MM_CELL / 2, z + MM_CELL / 2, []));
+        const [a, b] = px(x, z);
+        c2.fillRect(a, b, MM_CELL * s + 0.5, MM_CELL * s + 0.5);
+      }
+    }
+  }
+  // 桥
+  c2.strokeStyle = "rgba(200,200,200,0.8)";
+  c2.lineWidth = 1;
+  for (const b of (state.bridges || [])) {
+    if (b.country !== meC && !mmSeen(b.x, b.z, meC)) continue;
+    const dx = (b.dir ? b.dir[0] : 1) * (b.span || 1), dz = (b.dir ? b.dir[1] : 0) * (b.span || 1);
+    const [ax, az] = px(b.x - dx, b.z - dz), [bx, bz] = px(b.x + dx, b.z + dz);
+    c2.beginPath(); c2.moveTo(ax, az); c2.lineTo(bx, bz); c2.stroke();
+  }
+  // 城池
+  for (const n of nodes) {
+    if (n.country !== meC && !mmSeen(n.x, n.z, meC)) continue;
+    const [a, b] = px(n.x, n.z);
+    if (n.isCapital) { c2.fillStyle = "#fbbf24"; c2.beginPath(); c2.arc(a, b, 4, 0, 7); c2.fill(); }
+    c2.fillStyle = n.color || "#94a3b8";
+    c2.beginPath(); c2.arc(a, b, n.building ? 2 : 2.8, 0, 7);
+    if (n.building) { c2.strokeStyle = n.color || "#94a3b8"; c2.stroke(); } else c2.fill();
+  }
+  // 车队
+  for (const cvd of (state.convoys || [])) {
+    const wp = tutConvoyPos(cvd);
+    if (cvd.country !== meC && !mmSeen(wp.x, wp.z, meC)) continue;
+    const [a, b] = px(wp.x, wp.z);
+    c2.fillStyle = cvd.color || "#f87171";
+    c2.beginPath(); c2.moveTo(a, b - 3.5); c2.lineTo(a + 3, b + 2.5); c2.lineTo(a - 3, b + 2.5); c2.closePath(); c2.fill();
+    c2.strokeStyle = "rgba(255,255,255,0.7)"; c2.stroke();
+  }
+  // 视口矩形（画布四角反投影）
+  c2.strokeStyle = "rgba(255,255,255,0.85)";
+  c2.lineWidth = 1.2;
+  c2.beginPath();
+  const cw = window.innerWidth, ch = window.innerHeight;
+  [[0, 0], [cw, 0], [cw, ch], [0, ch]].forEach(([sx, sy], i) => {
+    const g = screenTo25DGround(sx, sy, cw, ch);
+    const [a, b] = px(g.x, g.z);
+    i ? c2.lineTo(a, b) : c2.moveTo(a, b);
+  });
+  c2.closePath(); c2.stroke();
+}
+
+function toggleMinimap() {
+  const box = document.getElementById("minimap-box"), open = document.getElementById("mm-open");
+  const hid = box.classList.toggle("mm-hidden");
+  open.style.display = hid ? "" : "none";
+  if (!hid) renderMinimap();
+}
+
+// 点/拖小地图 → 主视图跳过去
+(function () {
+  const cv = document.getElementById("minimap");
+  let dragging = false;
+  function mmGo(e) {
+    if (!mmView) return;
+    const r = cv.getBoundingClientRect();
+    const wx = mmView.minX + (e.clientX - r.left) / r.width * mmView.span;
+    const wz = mmView.minZ + (e.clientY - r.top) / r.height * mmView.span;
+    const w = window.innerWidth, h = window.innerHeight;
+    const p = worldTo25D(wx, 0, wz, w, h);
+    panX += w * 0.5 - p.sx;
+    panY += h * 0.52 - p.sy;
+    render25D();
+  }
+  cv.addEventListener("pointerdown", e => { dragging = true; mmGo(e); e.preventDefault(); });
+  window.addEventListener("pointermove", e => { if (dragging) mmGo(e); });
+  window.addEventListener("pointerup", () => { dragging = false; });
+  const mobile = window.innerWidth <= 900;
+  if (mobile) document.getElementById("minimap-box").classList.add("mm-hidden");
+  document.getElementById("mm-open").style.display = mobile ? "" : "none";
+})();
 
 function handleCanvasTap(sx, sy) {
   if (!state || !state.registered) return;
@@ -1311,6 +1461,12 @@ function handleCanvasTap(sx, sy) {
 
 function applyState(data) {
   state = data;
+  // 战争迷雾：服务端只在变化时下发全量；字段缺失=无迷雾（旁观/教程）
+  if ("explored" in data) {
+    if (data.explored) exploredSet = new Set(data.explored);
+  } else {
+    exploredSet = null;
+  }
   const regOverlay = document.getElementById("reg-overlay");
   const dead = data.registered && data.me && data.me.eliminated;
   if (!data.registered || dead) {

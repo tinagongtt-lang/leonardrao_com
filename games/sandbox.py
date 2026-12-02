@@ -36,8 +36,15 @@ MOUNTAIN_PER_UNIT = 3.0  # 翻山每里额外耗时
 BRIDGE_GOLD = 30         # 提前造桥耗银
 MAX_BRIDGES = 200
 
+# 战争迷雾：探索网格 6 世界单位（≈120m）；视野半径
+EXPLORE_CELL = 6.0
+VISION_CITY = 40.0       # 城池
+VISION_CONVOY = 18.0     # 行军/迁都车队
+VISION_BRIDGE = 8.0      # 桥梁
+
 map_seed = None
 _loaded = False
+_exp_sig = {}            # tok -> 已推送的探索签名，避免每帧重发全量
 
 
 # ===== 程序化地形（与前端 sandbox.html 同一噪声的 Python 移植）=====
@@ -470,6 +477,7 @@ def _resolve_task(t):
                     "gold": 0, "liang": 0, "bing": 0,
                     "cities": [], "city_positions": {}, "capital": None,
                     "eliminated": True, "ready_next": True,
+                    "explored": {}, "exp_gen": tp.get("exp_gen", 0) + 1,
                 })
                 # 亡国者未完成的任务（迁都/行军/建城）一并取消
                 pending[:] = [t for t in pending if t["country"] != tc]
@@ -493,6 +501,59 @@ def _resolve_task(t):
             p["bing"] = max(0, p["bing"] - int(send_bing * 0.5))
             tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
             push_event(f"🛡️ {tc} 守住【{target_city}】，击退 {c}！", "ALL")
+
+
+def _explore_circle(expl, x, z, r):
+    """把半径 r 的圆形视野点亮进探索网格。"""
+    c = EXPLORE_CELL
+    g0x, g0z = math.floor(x / c), math.floor(z / c)
+    gr = int(r / c) + 1
+    for gx in range(g0x - gr, g0x + gr + 1):
+        for gz in range(g0z - gr, g0z + gr + 1):
+            if math.hypot((gx + 0.5) * c - x, (gz + 0.5) * c - z) <= r + c * 0.5:
+                expl[f"{gx},{gz}"] = 1
+
+
+def _task_pos(t, now):
+    """任务车队当前世界坐标（沿 via 折线插值，与前端 tutConvoyPos 一致）。"""
+    d = t["data"]
+    pts = [{"x": d.get("fromX", 0), "z": d.get("fromZ", 0)}]
+    pts += [{"x": v["x"], "z": v["z"]} for v in d.get("via", [])]
+    pts.append({"x": d.get("toX", 0), "z": d.get("toZ", 0)})
+    dur = t["finish"] - t["start"]
+    prog = max(0.0, min(1.0, (now - t["start"]) / dur)) if dur > 0 else 0.0
+    segs = [math.hypot(pts[i]["x"] - pts[i - 1]["x"], pts[i]["z"] - pts[i - 1]["z"])
+            for i in range(1, len(pts))]
+    tot = sum(segs) or 1.0
+    dd = prog * tot
+    for i, L in enumerate(segs):
+        if dd <= L or i == len(segs) - 1:
+            tt = dd / L if L > 0 else 0
+            return (pts[i]["x"] + (pts[i + 1]["x"] - pts[i]["x"]) * min(1, tt),
+                    pts[i]["z"] + (pts[i + 1]["z"] - pts[i]["z"]) * min(1, tt))
+        dd -= L
+    return pts[0]["x"], pts[0]["z"]
+
+
+def update_exploration(now):
+    """城池/行军车队/桥梁持续点亮周围迷雾，返回新增格子数。"""
+    added = 0
+    for c, p in players.items():
+        if p.get("eliminated"):
+            continue
+        expl = p.setdefault("explored", {})
+        before = len(expl)
+        for pos in p["city_positions"].values():
+            _explore_circle(expl, pos["x"], pos["z"], VISION_CITY)
+        for t in pending:
+            if t["country"] == c and t["kind"] in ("march", "move_capital"):
+                cx, cz = _task_pos(t, now)
+                _explore_circle(expl, cx, cz, VISION_CONVOY)
+        for b in bridges:
+            if b.get("country") == c:
+                _explore_circle(expl, b["x"], b["z"], VISION_BRIDGE)
+        added += len(expl) - before
+    return added
 
 
 def process_pending():
@@ -539,7 +600,7 @@ def _start_ticker():
         while True:
             time.sleep(0.5)
             with lock:
-                n = process_pending()
+                n = process_pending() + update_exploration(_now())
             if n:
                 save_state()
                 try:
@@ -629,6 +690,7 @@ def register(name, guohao, country, title, old_tok=None):
         "color": color, "capital": None, "cities": [], "city_positions": {},
         "bing": 6000, "sword": 7000, "horse": 6758,
         "gold": 100, "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
+        "explored": {}, "exp_gen": 0,
     }
     tok = secrets.token_hex(16)
     tokens[tok] = country
@@ -1038,6 +1100,14 @@ def build_state_payload(tok):
         }
 
     p = players[c]
+    # 战争迷雾：探索集只在变化（新增格子/灭国清零）时全量下发，否则发 null 复用客户端缓存
+    expl = p.get("explored", {})
+    sig = (p.get("exp_gen", 0), len(expl))
+    if _exp_sig.get(tok) != sig:
+        _exp_sig[tok] = sig
+        explored_out = list(expl.keys())
+    else:
+        explored_out = None
     enemies = [
         {"country": oc, "guohao": info["guohao"], "cities": list(info["cities"])}
         for oc, info in players.items()
@@ -1062,6 +1132,7 @@ def build_state_payload(tok):
             "liang": p["liang"],
         },
         "enemies": enemies,
+        "explored": explored_out,
         "nodes": build_scene_nodes(),
         "trails": live_trails,
         "convoys": convoys,
