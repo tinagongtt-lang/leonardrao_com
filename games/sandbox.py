@@ -1381,7 +1381,7 @@ def build_state_payload(tok):
             "color": info.get("color", "#f59e0b"),
             "fromX": m["fromX"], "fromZ": m["fromZ"], "x": m["x"], "z": m["z"],
             "phase": m["phase"], "miners": m["miners"],
-            "start": m["start"], "dur": m["dur"],
+            "start": m["start"], "dur": m["dur"], "workSecs": MINE_WORK_SECS,
             "workEnd": m.get("work_end"), "lootTotal": sum(m["loot"].values()),
         })
     c = tokens.get(tok)

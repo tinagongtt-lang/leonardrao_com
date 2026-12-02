@@ -107,7 +107,7 @@
       <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
       <button id="btn-bridge" type="button" class="teal" onclick="toggleBridgeMode()">搭桥</button>
       <button id="btn-mine" type="button" class="amber" onclick="toggleMineMode()">挖矿</button>
-      <button type="button" class="gray" onclick="openOrePop()">矿仓</button>
+      <button id="btn-ore" type="button" class="gray" onclick="openOrePop()">矿仓</button>
       <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
       <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
@@ -1114,7 +1114,7 @@ function drawMines(ctx, w, h) {
       ctx.font = "11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillStyle = "#fef3c7"; ctx.fillText("⛏", p.sx, p.sy + 0.5);
       const left = m.workEnd ? Math.max(0, m.workEnd - now) : 0;
-      ctx.beginPath(); ctx.arc(p.sx, p.sy, 15, -Math.PI / 2, -Math.PI / 2 + (1 - left / 90) * Math.PI * 2);
+      ctx.beginPath(); ctx.arc(p.sx, p.sy, 15, -Math.PI / 2, -Math.PI / 2 + (1 - left / (m.workSecs || 90)) * Math.PI * 2);
       ctx.strokeStyle = "rgba(251, 191, 36, 0.9)"; ctx.lineWidth = 2.5; ctx.stroke();
       ctx.font = '10px "Microsoft YaHei", sans-serif';
       const lbl = `⛏ ${m.country} · 矿 ${m.lootTotal}`;
@@ -1880,6 +1880,12 @@ const TUT_STEPS = [
     text: "⑦ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——<b>点车队</b>，选【劫粮乱军】断它粮草，士兵会哗变反叛。" },
   { key: "flee", on: "set_capital", auto2: "fleeResolved", spawn: "attackCapital",
     text: "⑧ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
+  { key: "mine", hl: "btn-mine", on: "mine",
+    text: "⑨ 点【挖矿】→ 点地图<b>空地</b>（山地产量 ×2）→ 派出矿工。他们会行军过去采 90 秒矿再回家。" },
+  { key: "waitmine", auto: "mineDone",
+    text: "矿工采矿中：石头 80% / 铜 15% / 银 3% / 金 2% / 钻石 0.01%……教程加速了，等他们回来。" },
+  { key: "sellore", hl: "btn-ore", on: "sell_ore",
+    text: "⑩ 点【矿仓】→【全部出售】把矿石换成银两。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
   { key: "minimap", next: true, anchorEl: "minimap-box", showMinimap: true,
     text: "右下角是<b>小地图</b>：黑色是战争迷雾——你的城池/行军/桥梁会点亮周围，探索永久保留；敌情只在视野内显示。点小地图可跳转视角。<br><b>注意</b>：真实对局里离线玩家不可被攻击，也不用担心睡觉时家被偷。" },
   { key: "done", next: true,
@@ -1912,11 +1918,11 @@ function startTut() {
   tutState = {
     ok: true, registered: true, day: 1, eventSeq: 0,
     me: { country: "你", guohao: "新", title: "新手", name: "你", ap: 10, readyNext: false,
-          eliminated: false, capital: "未定都", bing: 8000, gold: 600, liang: 50000 },
+          eliminated: false, capital: "未定都", bing: 8000, gold: 600, liang: 50000, ore: {} },
     enemies: [{ country: "演", guohao: "演示", cities: ["演城"] }],
     nodes: [{ country: "演", guohao: "演示", title: "示例王", city: "演城",
               isCapital: true, bing: 1500, color: "#ef4444", x: enemySpot.x, z: enemySpot.z }],
-    bridges: [], convoys: [], trails: [], pending: [],
+    bridges: [], convoys: [], trails: [], pending: [], mines: [],
     logs: [{ text: "📖 教程沙盘已生成（临时地图）。" }],
     _waterSpot: waterSpot,
   };
@@ -2132,6 +2138,34 @@ function tutAction(act, params) {
     S.me.bing += Math.round(rebel * 0.3);
     log(`🔥 你劫了 演 的行军粮道！粮草 -${lost.toLocaleString()}，${rebel.toLocaleString()} 士兵哗变反叛！`);
     tutAdvance("raid");
+  } else if (act === "mine") {
+    const e = elevAt(params.x, params.z, S.nodes);
+    if (e < 0) { log("❌ 水面不能采矿。"); applyState(S); return; }
+    const n = Math.max(10, Math.min(300, params.miners | 0));
+    if (S.me.bing < n) { log("❌ 兵力不足。"); applyState(S); return; }
+    const src = S.nodes.find(n2 => n2.country === S.me.country) || { x: 0, z: 0 };
+    S.me.bing -= n; S.me.ap -= 1;
+    S.mines.push({ id: "tm" + now, country: S.me.country, color: "#22c55e",
+      fromX: src.x, fromZ: src.z, x: params.x, z: params.z,
+      miners: n, loot: {}, lootTotal: 0, phase: "travel",
+      start: now, dur: 6, workSecs: 8, mult: e >= 100 ? 2 : 1 });
+    log(`⛏ 派出 ${n} 名矿工前往 (${params.x}, ${params.z})${e >= 100 ? "（山地富矿 ×2）" : ""}。`);
+    tutAdvance("mine");
+  } else if (act === "recall_mine") {
+    const m = S.mines.find(m => m.id === params.mine_id && m.country === S.me.country);
+    if (m && m.phase !== "return") { m.phase = "return"; m.start = now; log("⛏ 矿队提前返程。"); }
+  } else if (act === "sell_ore") {
+    const ore = S.me.ore || {};
+    const price = { stone: 0.1, copper: 3, silver: 1, gold: 10, diamond: 100 };
+    const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
+    let total = 0;
+    for (const k in ore) total += (ore[k] || 0) * (price[k] || 0);
+    if (total <= 0) { log("❌ 矿仓空空如也。"); applyState(S); return; }
+    const brief = Object.keys(ore).filter(k => ore[k]).map(k => `${names[k]}${ore[k]}`).join("、");
+    S.me.gold += Math.round(total * 10) / 10;
+    S.me.ore = {};
+    log(`💰 售出全部矿石（${brief}），得银 ${total.toFixed(1)} 两。`);
+    tutAdvance("sell_ore");
   } else if (act === "next_day") {
     S.day += 1; S.me.ap = 10;
     log(`📢 进入第 ${S.day} 天。`);
@@ -2176,6 +2210,37 @@ function tutTick() {
       }
     }
   }
+  // 矿队：travel→work→return（教程加速：6s 路程、8s 采矿）
+  const ORE_ROLL = [["stone", 0.80], ["copper", 0.15], ["silver", 0.0299], ["gold", 0.02], ["diamond", 0.0001]];
+  for (const m of [...(S.mines || [])]) {
+    if (m.phase === "travel" && now - m.start >= m.dur) {
+      m.phase = "work"; m.workEnd = now + m.workSecs; m.nextRoll = now + 1;
+      S.logs.push({ text: "⛏ 矿工抵达矿点，开始采矿。" });
+      changed = true;
+    } else if (m.phase === "work") {
+      if (!m.nextRoll) m.nextRoll = now;
+      while (m.nextRoll <= now && now < m.workEnd) {
+        m.nextRoll += 1;
+        for (let i = 0; i < Math.min(60, m.miners * (m.mult || 1)); i++) {
+          const r = Math.random(); let acc = 0;
+          for (const [k, p2] of ORE_ROLL) { acc += p2; if (r < acc) { m.loot[k] = (m.loot[k] || 0) + 1; break; } }
+        }
+        m.lootTotal = Object.values(m.loot).reduce((a, b) => a + b, 0);
+        changed = true;
+      }
+      if (now >= m.workEnd) { m.phase = "return"; m.start = now; changed = true; }
+    } else if (m.phase === "return" && now - m.start >= m.dur) {
+      S.mines.splice(S.mines.indexOf(m), 1);
+      S.me.ore = S.me.ore || {};
+      let tot = 0;
+      for (const k in m.loot) { S.me.ore[k] = (S.me.ore[k] || 0) + m.loot[k]; tot += m.loot[k]; }
+      S.me.bing += m.miners;
+      S.logs.push({ text: `⛏ 矿工归来，带回 ${tot} 单位矿石。` });
+      if (TUT_STEPS[tutStep].auto === "mineDone") tutSetStep(tutStep + 1);
+      changed = true;
+    }
+  }
+
   // 行军抵达：我方攻下演示城 / 敌军打到我方城
   for (const cv of [...S.convoys]) {
     if (now - cv.start >= cv.dur) {
