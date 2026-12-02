@@ -110,6 +110,7 @@
       <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
       <button type="button" class="gray" onclick="sendAction('next_day', {})">结束今天</button>
+      <button id="btn-board" type="button" class="amber" onclick="openBoard()">🏆 排行</button>
       <button type="button" class="gray" onclick="startTut()">教程</button>
       <button type="button" class="red" id="btn-reset" onclick="resetAll()">重置</button>
       <a href="{% url 'games:index' %}" class="back-link">返回</a>
@@ -200,6 +201,15 @@
     </div>
   </div>
 
+  <!-- 6. 国力榜 -->
+  <div id="pop-board" class="canvas-pop">
+    <div class="pop-title">🏆 国力榜</div>
+    <div id="board-rows" style="max-height:300px;overflow-y:auto;font-size:12px;"></div>
+    <div class="pop-row" style="margin-top:6px;">
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <div id="toast-strip" class="toast-strip"></div>
 
   <!-- 小地图（战争迷雾：只显示已探索区域） -->
@@ -271,7 +281,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge"].forEach(id => {
+  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -355,6 +365,37 @@ function cycleScoutTarget() {
   if (!enemies.length) return;
   scoutIdx = (scoutIdx + 1) % enemies.length;
   document.getElementById("scout-target-txt").textContent = `${enemies[scoutIdx].guohao}·${enemies[scoutIdx].country}`;
+}
+
+function openBoard() {
+  renderBoard();
+  placePop("pop-board", window.innerWidth * 0.5 - 160, 74);
+}
+
+function renderBoard() {
+  const rows = (state && state.board) || [];
+  const meC = state && state.me ? state.me.country : null;
+  const medal = ["🥇", "🥈", "🥉"];
+  document.getElementById("board-rows").innerHTML = rows.length
+    ? `<table style="width:100%;border-collapse:collapse;">
+        <tr style="color:#94a3b8;text-align:left;">
+          <th style="padding:3px 6px;">#</th><th style="padding:3px 6px;">国家</th>
+          <th style="padding:3px 6px;text-align:right;">城</th>
+          <th style="padding:3px 6px;text-align:right;">兵力</th>
+          <th style="padding:3px 6px;text-align:right;">攻城</th>
+          <th style="padding:3px 6px;text-align:right;">灭国</th>
+          <th style="padding:3px 6px;text-align:right;">国力</th>
+        </tr>` + rows.map((r, i) =>
+        `<tr style="${r.country === meC ? "color:#7dd3fc;font-weight:700;" : ""}">
+          <td style="padding:3px 6px;">${medal[i] || i + 1}</td>
+          <td style="padding:3px 6px;">${r.online === false ? "⚫" : "🟢"} ${r.guohao}·${r.country}</td>
+          <td style="padding:3px 6px;text-align:right;">${r.cities}</td>
+          <td style="padding:3px 6px;text-align:right;">${Number(r.bing).toLocaleString()}</td>
+          <td style="padding:3px 6px;text-align:right;">${r.wins}</td>
+          <td style="padding:3px 6px;text-align:right;">${r.kills}</td>
+          <td style="padding:3px 6px;text-align:right;">${Number(r.score).toLocaleString()}</td>
+        </tr>`).join("") + `</table>`
+    : `<div style="color:#94a3b8;padding:8px 4px;">尚无国家。</div>`;
 }
 
 function confirmScout() {
@@ -1534,8 +1575,9 @@ function applyState(data) {
     if (pend.length) {
       const kindName = { build_city: "建城", move_capital: "迁都", march: "行军", upgrade_city: "升级" };
       pendEl.style.display = "";
+      const nowSec = Date.now() / 1000;
       document.getElementById("h-pending-txt").textContent =
-        pend.map(t => `${kindName[t.kind] || t.kind} ${t.eta}s`).join(" · ");
+        pend.map(t => `${kindName[t.kind] || t.kind} ${Math.max(0, Math.ceil(t.eta != null ? t.eta : t.finish - nowSec))}s`).join(" · ");
     } else {
       pendEl.style.display = "none";
     }
@@ -1546,6 +1588,8 @@ function applyState(data) {
   toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
   render25D();
   tutPlaceBubble();
+  const bp = document.getElementById("pop-board");
+  if (bp && bp.style.display === "block") renderBoard();
 
   if (!tutMode) {
     // 注册≠玩过：有城/定过都/花过行动点/有进行中任务/灭过国才算玩过
@@ -1628,18 +1672,24 @@ const TUT_STEPS = [
     text: "城池正在建造（教程加速了）。看虚线工地圈变成真的城……" },
   { key: "capital", on: "set_capital",
     text: "② 点你刚建成的城，选择【设为都城 / 迁都】。" },
+  { key: "upgrade", on: "upgrade_city",
+    text: "③ 再点你的城 →【升郡城】：耗 200 两+2 行动点。郡城守力 ×1.3，被占领后等级保留——抢高级城很值。" },
+  { key: "waitupg", auto: "upgraded",
+    text: "城池升级中……完工后城墙四角会多出角楼。" },
   { key: "bing", hl: "btn-bing2", on: "buy_bing",
-    text: "③ 点【屯兵】，输入数量确认，补充兵力（耗银两）。" },
+    text: "④ 点【屯兵】，输入数量确认，补充兵力（耗银两）。" },
   { key: "bridge", hl: "btn-bridge", on: "build_bridge", hintWater: true,
-    text: "④ 点【搭桥】→ 再点地图上的<b>河流/湖泊</b>（闪烁圈是建议位置）→ 确认造桥。" },
+    text: "⑤ 点【搭桥】→ 再点地图上的<b>河流/湖泊</b>（闪烁圈是建议位置）→ 确认造桥。" },
   { key: "attack", on: "attack",
-    text: "⑤ 点敌方【演】城 → 输入兵力和粮草 → 【出兵攻打】。行军路线会绕桥或自己搭桥。" },
+    text: "⑥ 点敌方【演】城 → 输入兵力和粮草 → 【出兵攻打】。行军路线会绕桥或自己搭桥。" },
   { key: "watch", auto: "convoyDone",
     text: "看军队沿折线推进：过河走桥，没有桥会现场搭。等它抵达攻城……" },
   { key: "raid", on: "raid", spawn: "raidConvoy",
-    text: "⑥ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——<b>点车队</b>，选【劫粮乱军】断它粮草，士兵会哗变反叛。" },
+    text: "⑦ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——<b>点车队</b>，选【劫粮乱军】断它粮草，士兵会哗变反叛。" },
   { key: "flee", on: "set_capital", auto2: "fleeResolved", spawn: "attackCapital",
-    text: "⑦ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
+    text: "⑧ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
+  { key: "minimap", next: true, anchorEl: "minimap-box", showMinimap: true,
+    text: "右下角是<b>小地图</b>：黑色是战争迷雾——你的城池/行军/桥梁会点亮周围，探索永久保留；敌情只在视野内显示。点小地图可跳转视角。<br><b>注意</b>：真实对局里离线玩家不可被攻击，也不用担心睡觉时家被偷。" },
   { key: "done", next: true,
     text: "教程完成！要点：延迟行军可被反制——劫粮乱军 + 及时迁都。现在销毁临时地图，进入真实沙盘吧。" },
 ];
@@ -1670,7 +1720,7 @@ function startTut() {
   tutState = {
     ok: true, registered: true, day: 1, eventSeq: 0,
     me: { country: "你", guohao: "新", title: "新手", name: "你", ap: 10, readyNext: false,
-          eliminated: false, capital: "未定都", bing: 8000, gold: 80, liang: 50000 },
+          eliminated: false, capital: "未定都", bing: 8000, gold: 600, liang: 50000 },
     enemies: [{ country: "演", guohao: "演示", cities: ["演城"] }],
     nodes: [{ country: "演", guohao: "演示", title: "示例王", city: "演城",
               isCapital: true, bing: 1500, color: "#ef4444", x: enemySpot.x, z: enemySpot.z }],
@@ -1694,6 +1744,8 @@ function tutSetStep(i) {
   if (st.hl) { const el = document.getElementById(st.hl); if (el) el.classList.add("tut-glow"); }
   // 搭桥步骤：在建议水面上画闪烁提示圈
   tutHint = st.hintWater ? tutState._waterSpot : null;
+  // 小地图步骤：确保面板展开
+  if (st.showMinimap && document.getElementById("minimap-box").classList.contains("mm-hidden")) toggleMinimap();
   // 进入特定步骤时刷出演示敌军车队
   if (st.spawn === "raidConvoy") tutSpawnConvoy(120, 12000, 80000);
   if (st.spawn === "attackCapital") tutSpawnConvoy(60, 20000, 120000);
@@ -1744,10 +1796,14 @@ function tutConvoyPos(cv) {
 function tutAnchorPos() {
   const st = TUT_STEPS[tutStep] || {};
   const w = window.innerWidth, h = window.innerHeight;
-  // 高亮按钮 → 锚在按钮上
-  if (st.hl) {
-    const el = document.getElementById(st.hl);
-    if (el) { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom, gap: 10 }; }
+  // 高亮按钮 / 指定元素 → 锚在元素上
+  const anchorId = st.hl || st.anchorEl;
+  if (anchorId) {
+    const el = document.getElementById(anchorId);
+    if (el) {
+      const r = el.getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: st.anchorEl ? r.top : r.bottom, gap: 10 };
+    }
   }
   // 世界坐标目标 → 投影（gap 留出目标本体+标签的高度，别压住）
   const S = tutState;
@@ -1823,6 +1879,17 @@ function tutAction(act, params) {
     S.me.ap -= 1;
     log(`👑 定都【${params.target_cap}】。`);
     tutAdvance("set_capital");
+  } else if (act === "upgrade_city") {
+    const n = S.nodes.find(n => n.country === S.me.country && n.city === params.target_city);
+    if (!n) { log("❌ 城池无效。"); applyState(S); return; }
+    if ((n.lv || 1) >= 3) { log("❌ 已是王城。"); applyState(S); return; }
+    if (S.pending.some(t => t.kind === "upgrade_city" && t.data.city === n.city)) { log("❌ 正在升级中。"); applyState(S); return; }
+    const cost = { 1: [200, 2, 4], 2: [500, 3, 6] }[n.lv || 1];
+    if (S.me.gold < cost[0] || S.me.ap < cost[1]) { log(`❌ 需 ${cost[0]} 两 + ${cost[1]} 行动点。`); applyState(S); return; }
+    S.me.gold -= cost[0]; S.me.ap -= cost[1];
+    S.pending.push({ kind: "upgrade_city", finish: now + cost[2], data: { city: n.city, level: (n.lv || 1) + 1 } });
+    log(`🏗️ 开始升级【${n.city}】为郡城。`);
+    tutAdvance("upgrade_city");
   } else if (act === "buy_bing") {
     const amt = params.amount | 0, cost = Math.ceil(amt / 1000) * 3;
     if (amt <= 0 || amt % 1000 || S.me.gold < cost) { log(`❌ 需 1000 的倍数且银两够（${cost} 两）。`); applyState(S); return; }
@@ -1907,6 +1974,12 @@ function tutTick() {
           color: "#22c55e", x: t.data.x, z: t.data.z });
         S.logs.push({ text: `🏰 【${t.data.city}】建成！` });
         if (TUT_STEPS[tutStep].auto === "built") tutSetStep(tutStep + 1);
+        changed = true;
+      } else if (t.kind === "upgrade_city") {
+        const n = S.nodes.find(n => n.city === t.data.city && n.country === S.me.country);
+        if (n) n.lv = t.data.level;
+        S.logs.push({ text: `🏯 【${t.data.city}】升格为郡城！` });
+        if (TUT_STEPS[tutStep].auto === "upgraded") tutSetStep(tutStep + 1);
         changed = true;
       }
     }

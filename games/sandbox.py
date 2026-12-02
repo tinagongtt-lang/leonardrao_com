@@ -512,7 +512,9 @@ def _resolve_task(t):
 
         if atk_s > def_s:
             p["bing"] = max(0, p["bing"] - int(send_bing * 0.1))
+            p["wins"] = p.get("wins", 0) + 1
             if is_cap:
+                p["kills"] = p.get("kills", 0) + 1
                 seized = list(tp["cities"])
                 for city in seized:
                     if city not in p["cities"]:
@@ -740,7 +742,7 @@ def register(name, guohao, country, title, old_tok=None):
         "color": color, "capital": None, "cities": [], "city_positions": {},
         "bing": 6000, "sword": 7000, "horse": 6758,
         "gold": 100, "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
-        "explored": {}, "exp_gen": 0,
+        "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0,
     }
     tok = secrets.token_hex(16)
     tokens[tok] = country
@@ -1145,6 +1147,23 @@ def build_scene_nodes():
     return nodes
 
 
+def build_board():
+    """国力榜：等级合计×100 + 兵力/100；附战绩与在线状态。"""
+    rows = []
+    for c, info in players.items():
+        if info.get("eliminated"):
+            continue
+        score = sum(city_levels.get(ct, 1) for ct in info["cities"]) * 100 + int(info["bing"] / 100)
+        rows.append({
+            "country": c, "guohao": info["guohao"], "title": info["title"],
+            "cities": len(info["cities"]), "bing": info["bing"],
+            "wins": info.get("wins", 0), "kills": info.get("kills", 0),
+            "online": is_online(c), "score": score,
+        })
+    rows.sort(key=lambda r: -r["score"])
+    return rows
+
+
 def build_state_payload(tok):
     # 行军结束后轨迹再留 30 秒
     live_trails = [
@@ -1183,6 +1202,7 @@ def build_state_payload(tok):
             "trails": live_trails,
             "convoys": convoys,
             "bridges": bridges,
+            "board": build_board(),
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
 
@@ -1221,6 +1241,7 @@ def build_state_payload(tok):
         },
         "enemies": enemies,
         "explored": explored_out,
+        "board": build_board(),
         "nodes": build_scene_nodes(),
         "trails": live_trails,
         "convoys": convoys,
