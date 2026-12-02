@@ -45,6 +45,38 @@ VISION_BRIDGE = 8.0      # 桥梁
 map_seed = None
 _loaded = False
 _exp_sig = {}            # tok -> 已推送的探索签名，避免每帧重发全量
+online_channels = {}     # tok -> set(channel_name)：活跃的 WS 连接
+last_seen = {}           # country -> 最后一次活跃时间戳
+OFFLINE_GRACE = 30.0     # 断线宽限秒数，防瞬断被当成离线
+
+
+def touch_online(tok, ch):
+    """WS 活跃：登记连接并刷新该国在线时间。"""
+    if not tok:
+        return
+    online_channels.setdefault(tok, set()).add(ch)
+    c = tokens.get(tok)
+    if c:
+        last_seen[c] = _now()
+
+
+def drop_channel(tok, ch):
+    """WS 断开：移除连接；断线时刻计入宽限期。"""
+    s = online_channels.get(tok)
+    if s is not None:
+        s.discard(ch)
+        if not s:
+            online_channels.pop(tok, None)
+    c = tokens.get(tok)
+    if c:
+        last_seen[c] = _now()
+
+
+def is_online(country):
+    """有活跃连接，或断线未超宽限期 → 视为在线。"""
+    if any(tokens.get(t) == country for t, chs in online_channels.items() if chs):
+        return True
+    return _now() - last_seen.get(country, 0) < OFFLINE_GRACE
 
 
 # ===== 程序化地形（与前端 sandbox.html 同一噪声的 Python 移植）=====
@@ -910,6 +942,9 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
         push_event("❌ 目标国家无效。", country)
         return
     tp = players[target_c]
+    if not is_online(target_c):
+        push_event(f"❌ {target_c} 不在线，无法偷袭。", country)
+        return
     if target_city not in tp["cities"]:
         push_event("❌ 目标城池不存在。", country)
         return
@@ -973,6 +1008,9 @@ def action_raid_convoy(country, task_id):
         return
     if t["country"] == country:
         push_event("❌ 不能劫己方粮道。", country)
+        return
+    if not is_online(t["country"]):
+        push_event(f"❌ {t['country']} 不在线，无法劫粮。", country)
         return
     d = t["data"]
     liang_lost = int(d["send_liang"] * random.uniform(0.6, 0.85))
@@ -1109,7 +1147,8 @@ def build_state_payload(tok):
     else:
         explored_out = None
     enemies = [
-        {"country": oc, "guohao": info["guohao"], "cities": list(info["cities"])}
+        {"country": oc, "guohao": info["guohao"], "cities": list(info["cities"]),
+         "online": is_online(oc)}
         for oc, info in players.items()
         if oc != c and not info.get("eliminated")
     ]

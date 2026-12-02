@@ -1432,7 +1432,9 @@ function handleCanvasTap(sx, sy) {
         placePop("pop-own", sx + 10, sy - 10);
       } else {
         pickedEnemy = d;
-        document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}`;
+        const en = (state.enemies || []).find(e => e.country === d.country);
+        const off = en && en.online === false ? "（离线·不可攻击）" : "";
+        document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${off}`;
         placePop("pop-enemy", sx + 10, sy - 10);
       }
       return;

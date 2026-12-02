@@ -288,6 +288,9 @@ class SandboxConsumer(WebsocketConsumer):
         self.send_state()
 
     def disconnect(self, code):
+        from . import sandbox
+        with sandbox.lock:
+            sandbox.drop_channel(self.token, self.channel_name)
         async_to_sync(self.channel_layer.group_discard)(self.GROUP, self.channel_name)
 
     def receive(self, text_data=None, bytes_data=None):
@@ -296,14 +299,19 @@ class SandboxConsumer(WebsocketConsumer):
             data = json.loads(text_data or '{}')
         except json.JSONDecodeError:
             return
-        if isinstance(data.get('token'), str):
-            self.token = data['token']
+        if isinstance(data.get('token'), str) and data['token'] != self.token:
+            from . import sandbox
+            with sandbox.lock:
+                sandbox.drop_channel(self.token, self.channel_name)
+                self.token = data['token']
+                sandbox.touch_online(self.token, self.channel_name)
         self.send_state()
 
     def send_state(self):
         from . import sandbox
         with sandbox.lock:
             sandbox.ensure_loaded()
+            sandbox.touch_online(self.token, self.channel_name)
             payload = sandbox.build_state_payload(self.token)
         self.send(text_data=json.dumps(payload, ensure_ascii=False))
 
