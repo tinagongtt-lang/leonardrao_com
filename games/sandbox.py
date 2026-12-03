@@ -867,7 +867,8 @@ def _start_ticker():
         while True:
             time.sleep(0.5)
             with lock:
-                n = process_pending() + update_exploration(_now()) + update_mines(_now()) + update_sieges(_now())
+                n = (process_pending() + update_exploration(_now()) + update_mines(_now())
+                     + update_sieges(_now()) + update_offline_ready(_now()))
             if n:
                 save_state()
                 try:
@@ -888,6 +889,23 @@ def calc_def_score(tp, is_capital, level=1):
     supply_liang = min(tp["liang"], tp["bing"] * 5)
     city_factor = (0.75 if is_capital else 0.5) * LEVEL_MULT.get(level, 1.0)
     return tp["bing"] * (supply_liang / 2.0) * city_factor
+
+
+def update_offline_ready(now):
+    """离线国家自动视为已结束今天：超过宽限期不在线 → ready_next=True。
+    这样第二天进度不会被掉线玩家长期卡住。返回变化数。"""
+    changed = 0
+    for c, p in players.items():
+        if p.get("eliminated") or p["ready_next"]:
+            continue
+        if any(tokens.get(t) == c for t, chs in online_channels.items() if chs):
+            continue
+        if now - last_seen.get(c, 0) < OFFLINE_GRACE:
+            continue
+        p["ready_next"] = True
+        changed += 1
+    check_next_day()
+    return changed
 
 
 def check_next_day():
