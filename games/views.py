@@ -331,6 +331,8 @@ def sandbox_api_action(request):
             sandbox.action_raid_mine(c, str(body.get('mine_id', '')))
         elif act == 'sell_ore':
             sandbox.action_sell_ore(c)
+        elif act == 'exchange_ore':
+            sandbox.action_exchange_ore(c, body.get('dir', ''))
         elif act == 'breakout':
             try:
                 sandbox.action_breakout(c, int(body.get('send_bing', 0)), int(body.get('send_liang', 0)))

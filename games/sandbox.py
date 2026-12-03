@@ -64,7 +64,14 @@ UPGRADE_COST = {2: (200, 2, 60), 3: (500, 3, 120)}
 ORE_TYPES = ["stone", "copper", "silver", "gold", "diamond"]
 ORE_NAMES = {"stone": "石头", "copper": "铜", "silver": "银", "gold": "金", "diamond": "钻石"}
 ORE_ROLL = [("stone", 0.80), ("copper", 0.15), ("silver", 0.0299), ("gold", 0.02), ("diamond", 0.0001)]
-ORE_PRICE = {"stone": 0.1, "copper": 3, "silver": 1, "gold": 10, "diamond": 100}
+ORE_PRICE = {"stone": 0.1, "copper": 0.5, "silver": 1, "gold": 10, "diamond": 100}
+# 矿料兑换（双向）：2 铜 ⇄ 1 银，10 银 ⇄ 1 金
+ORE_EXCHANGE = {
+    "cu2ag": (("copper", 2), ("silver", 1)),
+    "ag2cu": (("silver", 1), ("copper", 2)),
+    "ag2au": (("silver", 10), ("gold", 1)),
+    "au2ag": (("gold", 1), ("silver", 10)),
+}
 MINE_WORK_SECS = 90       # 驻扎采矿时长
 MINE_ROLL_SECS = 4        # 每个矿工每 4 秒产 1 单位
 MINE_MAX_PER_COUNTRY = 3
@@ -1437,6 +1444,24 @@ def action_sell_ore(country):
     p["gold"] += round(total, 2)
     ore.clear()
     push_event(f"💰 {p['guohao']}·{country} 售出全部矿石（{brief}），得银 {total:.1f} 两。", "ALL")
+
+
+def action_exchange_ore(country, direction):
+    """矿料兑换：2铜⇄1银，10银⇄1金。免费即时。"""
+    p = players[country]
+    spec = ORE_EXCHANGE.get(direction)
+    if not spec or p.get("eliminated"):
+        return
+    (fk, fn), (tk, tn) = spec
+    ore = p.setdefault("ore", {})
+    if ore.get(fk, 0) < fn:
+        push_event(f"❌ {ORE_NAMES[fk]}不足，无法兑换。", country)
+        return
+    ore[fk] -= fn
+    if ore[fk] <= 0:
+        ore.pop(fk, None)
+    ore[tk] = ore.get(tk, 0) + tn
+    push_event(f"⚖️ {country} 兑换：{ORE_NAMES[fk]}×{fn} → {ORE_NAMES[tk]}×{tn}。", country)
 
 
 def action_destroy_bridge(country, bridge_id):

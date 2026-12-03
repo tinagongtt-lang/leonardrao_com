@@ -248,6 +248,13 @@
   <div id="pop-ore" class="canvas-pop">
     <div class="pop-title">⛏ 矿仓</div>
     <div id="ore-rows" style="font-size:12px;min-width:200px;"></div>
+    <div style="font-size:11px;color:#94a3b8;margin-top:6px;">兑换：2铜⇄1银 · 10银⇄1金</div>
+    <div class="pop-row" style="margin-top:2px;">
+      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'cu2ag'}); setTimeout(openOrePop, 400);">2铜→1银</button>
+      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'ag2cu'}); setTimeout(openOrePop, 400);">1银→2铜</button>
+      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'ag2au'}); setTimeout(openOrePop, 400);">10银→1金</button>
+      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'au2ag'}); setTimeout(openOrePop, 400);">1金→10银</button>
+    </div>
     <div class="pop-row" style="margin-top:6px;">
       <button type="button" class="green" onclick="sendAction('sell_ore', {}); hidePops();">全部出售</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
@@ -648,7 +655,7 @@ function confirmRaidMine() {
 function openOrePop() {
   const ore = (state && state.me && state.me.ore) || {};
   const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
-  const price = { stone: 0.1, copper: 3, silver: 1, gold: 10, diamond: 100 };
+  const price = { stone: 0.1, copper: 0.5, silver: 1, gold: 10, diamond: 100 };
   const keys = Object.keys(names);
   let total = 0;
   const rows = keys.map(k => {
@@ -2027,7 +2034,11 @@ const TUT_STEPS = [
   { key: "waitmine", auto: "mineDone",
     text: "矿工采矿中：石头 80% / 铜 15% / 银 3% / 金 2% / 钻石 0.01%……教程加速了，等他们回来。" },
   { key: "sellore", hl: "btn-ore", on: "sell_ore",
-    text: "⑩ 点【矿仓】→【全部出售】把矿石换成银两。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
+    text: "⑩ 点【矿仓】→【全部出售】把矿石换成银两（铜现在只值 0.5 两）。还能<b>兑换</b>矿料：2 铜⇄1 银、10 银⇄1 金，凑够金/钻再卖更划算。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
+  { key: "siege", next: true, spawn: "demoSiege",
+    text: "⑪ <b>围城战</b>：攻打<b>都城</b>不会一战定胜负——会变成 75 秒<b>围攻</b>（看演城外那圈脉动红圈+金色倒计时弧）。守方能【突围】削围攻、屯兵买粮实时增援、或迁都跑路（迁走围攻就扑空）；围攻部队也能被<b>劫粮</b>。别国军队此时抵达：帮攻还是帮守，取决于它和守方的外交关系。" },
+  { key: "diplo", next: true, hl: "btn-diplo",
+    text: "⑫ 【🕊️ 外交】面板：提议<b>结盟</b>——同盟互不攻击、<b>共享小地图探索视野</b>，还能派兵驰援被围的盟友（增援会削弱围攻）；或提议<b>停战 12/48 小时</b>。对方接受才生效，同盟可随时单方面撕毁。" },
   { key: "minimap", next: true, anchorEl: "minimap-box", showMinimap: true,
     text: "右下角是<b>小地图</b>：黑色是战争迷雾——你的城池/行军/桥梁会点亮周围，探索永久保留；敌情只在视野内显示。点小地图可跳转视角。<br><b>注意</b>：真实对局里离线玩家不可被攻击，也不用担心睡觉时家被偷。" },
   { key: "done", next: true,
@@ -2064,7 +2075,7 @@ function startTut() {
     enemies: [{ country: "演", guohao: "演示", cities: ["演城"] }],
     nodes: [{ country: "演", guohao: "演示", title: "示例王", city: "演城",
               isCapital: true, bing: 1500, color: "#ef4444", x: enemySpot.x, z: enemySpot.z }],
-    bridges: [], convoys: [], trails: [], pending: [], mines: [],
+    bridges: [], convoys: [], trails: [], pending: [], mines: [], sieges: [],
     logs: [{ text: "📖 教程沙盘已生成（临时地图）。" }],
     _waterSpot: waterSpot,
   };
@@ -2089,6 +2100,7 @@ function tutSetStep(i) {
   // 进入特定步骤时刷出演示敌军车队
   if (st.spawn === "raidConvoy") tutSpawnConvoy(120, 12000, 80000);
   if (st.spawn === "attackCapital") tutSpawnConvoy(60, 20000, 120000);
+  if (st.spawn === "demoSiege") tutSpawnSiege();
   render25D();
   requestAnimationFrame(tutPlaceBubble);
 }
@@ -2111,6 +2123,24 @@ function tutSpawnConvoy(dur, bing, liang) {
   panX += w * 0.5 - p.sx;
   panY += h * 0.52 - p.sy;
   S.logs.push({ text: `⚔️ 演示·演 出兵来袭【${cap.city}】！` });
+}
+
+// 演示围城：在敌方都城上画一个围城红圈 + 🏰 标记
+function tutSpawnSiege() {
+  const S = tutState, now = Date.now() / 1000;
+  const en = S.nodes.find(n => n.country !== S.me.country);
+  if (!en || S.sieges.length) return;
+  S.sieges.push({ id: "sg1", attacker: "盟", target_c: en.country, city: en.city,
+    x: en.x, z: en.z, start: now, end: now + 75, atk: 50000 });
+  S.convoys.push({ id: "sg1", kind: "siege", country: "盟", guohao: "友盟",
+    color: "#f59e0b", fromX: en.x, fromZ: en.z, toX: en.x, toZ: en.z,
+    via: [], start: now, dur: 75, bing: 8000, liang: 5000, targetCity: en.city });
+  // 镜头拉到演城，保证红圈可见
+  const w = window.innerWidth, h = window.innerHeight;
+  const p = worldTo25D(en.x, 0, en.z, w, h);
+  panX += w * 0.5 - p.sx;
+  panY += h * 0.5 - p.sy;
+  S.logs.push({ text: `🏰 友盟·盟 开始围攻 演示·演 的都城【${en.city}】！` });
 }
 
 // 车队当前世界位置（与 drawConvoys 同一插值逻辑）
@@ -2154,6 +2184,7 @@ function tutAnchorPos() {
     else if (st.key === "attack") { const n = S.nodes.find(n => n.country !== S.me.country); if (n) wp = n; }
     else if (st.key === "watch" || st.key === "raid") { const c = S.convoys.find(c => c.country !== S.me.country) || S.convoys[0]; if (c) { wp = tutConvoyPos(c); gap = 56; } }
     else if (st.key === "flee") { const n = S.nodes.find(n => n.country === S.me.country && !n.isCapital) || S.nodes.find(n => n.country === S.me.country); if (n) wp = n; }
+    else if (st.key === "siege") { const s = S.sieges[0]; if (s) { wp = { x: s.x, z: s.z }; gap = 56; } }
     if (wp) {
       const p = worldTo25D(wp.x, 1.6, wp.z, w, h);
       return { x: p.sx, y: p.sy, gap };
@@ -2298,7 +2329,7 @@ function tutAction(act, params) {
     if (m && m.phase !== "return") { m.phase = "return"; m.start = now; log("⛏ 矿队提前返程。"); }
   } else if (act === "sell_ore") {
     const ore = S.me.ore || {};
-    const price = { stone: 0.1, copper: 3, silver: 1, gold: 10, diamond: 100 };
+    const price = { stone: 0.1, copper: 0.5, silver: 1, gold: 10, diamond: 100 };
     const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
     let total = 0;
     for (const k in ore) total += (ore[k] || 0) * (price[k] || 0);
@@ -2308,6 +2339,17 @@ function tutAction(act, params) {
     S.me.ore = {};
     log(`💰 售出全部矿石（${brief}），得银 ${total.toFixed(1)} 两。`);
     tutAdvance("sell_ore");
+  } else if (act === "exchange_ore") {
+    const ex = { cu2ag: [["copper", 2], ["silver", 1]], ag2cu: [["silver", 1], ["copper", 2]],
+                 ag2au: [["silver", 10], ["gold", 1]], au2ag: [["gold", 1], ["silver", 10]] }[params.dir];
+    if (!ex) { applyState(S); return; }
+    const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
+    const ore = S.me.ore || {};
+    if ((ore[ex[0][0]] || 0) < ex[0][1]) { log(`❌ ${names[ex[0][0]]}不足，无法兑换。`); applyState(S); return; }
+    ore[ex[0][0]] -= ex[0][1];
+    if (!ore[ex[0][0]]) delete ore[ex[0][0]];
+    ore[ex[1][0]] = (ore[ex[1][0]] || 0) + ex[1][1];
+    log(`⚖️ 兑换：${names[ex[0][0]]}×${ex[0][1]} → ${names[ex[1][0]]}×${ex[1][1]}。`);
   } else if (act === "next_day") {
     S.day += 1; S.me.ap = 10;
     log(`📢 进入第 ${S.day} 天。`);
