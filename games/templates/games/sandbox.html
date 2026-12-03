@@ -101,6 +101,7 @@
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
       <span class="hud-stat">银 <b id="h-gold">100</b></span>
       <span class="hud-stat">粮 <b id="h-liang">100,000</b></span>
+      <span class="hud-stat" title="矿仓里的铜板/银板/金板（矿石）">🟤<b id="h-copper">0</b> ⚪<b id="h-silverore">0</b> 🟡<b id="h-goldore">0</b></span>
       <span class="hud-stat" id="h-pending" style="display:none">⏳ <b id="h-pending-txt"></b></span>
     </div>
     <div class="hud-group">
@@ -1905,6 +1906,10 @@ function applyState(data) {
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
     document.getElementById("h-gold").textContent = Number(me.gold).toLocaleString();
     document.getElementById("h-liang").textContent = Number(me.liang).toLocaleString();
+    const ore = me.ore || {};
+    document.getElementById("h-copper").textContent = ore.copper || 0;
+    document.getElementById("h-silverore").textContent = ore.silver || 0;
+    document.getElementById("h-goldore").textContent = ore.gold || 0;
     const pendEl = document.getElementById("h-pending");
     const pend = data.pending || [];
     if (pend.length) {
