@@ -333,6 +333,13 @@ def sandbox_api_action(request):
             sandbox.action_sell_ore(c)
         elif act == 'exchange_ore':
             sandbox.action_exchange_ore(c, body.get('dir', ''))
+        elif act == 'gift':
+            try:
+                sandbox.action_gift(c, body.get('target', ''),
+                                    int(body.get('bing', 0) or 0), int(body.get('liang', 0) or 0),
+                                    body.get('ore') or {})
+            except (TypeError, ValueError):
+                pass
         elif act == 'breakout':
             try:
                 sandbox.action_breakout(c, int(body.get('send_bing', 0)), int(body.get('send_liang', 0)))

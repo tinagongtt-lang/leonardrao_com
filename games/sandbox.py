@@ -65,6 +65,48 @@ ORE_TYPES = ["stone", "copper", "silver", "gold", "diamond"]
 ORE_NAMES = {"stone": "石头", "copper": "铜", "silver": "银", "gold": "金", "diamond": "钻石"}
 ORE_ROLL = [("stone", 0.80), ("copper", 0.15), ("silver", 0.0299), ("gold", 0.02), ("diamond", 0.0001)]
 ORE_PRICE = {"stone": 0.1, "copper": 0.5, "silver": 1, "gold": 10, "diamond": 100}
+# 钱币：矿石即钱包——铜板(1)、银板(=2铜)、金板(=20铜)；石头/钻石是商品可卖
+PLATE_VALUE = {"copper": 1, "silver": 2, "gold": 20}
+MONEY_PLATES = ("copper", "silver", "gold")
+
+
+def money_value(p):
+    """钱包总面值（单位：铜板）。"""
+    ore = p.get("ore", {})
+    return sum(PLATE_VALUE[k] * ore.get(k, 0) for k in MONEY_PLATES)
+
+
+def pay_money(p, amount):
+    """从钱包扣 amount 铜板，自动找零（大面额破开返铜板）。成功返回 True。"""
+    ore = p.setdefault("ore", {})
+    if money_value(p) < amount:
+        return False
+    rem = int(amount)
+    for k in MONEY_PLATES:                       # 小面额优先精确扣
+        v = PLATE_VALUE[k]
+        take = min(ore.get(k, 0), rem // v if v > 1 else rem)
+        if take:
+            ore[k] -= take
+            rem -= take * v
+    if rem > 0:                                   # 破开大面额找零
+        for k in ("silver", "gold"):
+            if ore.get(k, 0) > 0:
+                ore[k] -= 1
+                ore["copper"] = ore.get("copper", 0) + PLATE_VALUE[k] - rem
+                rem = 0
+                break
+    for k in list(ore.keys()):
+        if ore[k] <= 0:
+            del ore[k]
+    return rem == 0
+
+
+def earn_money(p, amount):
+    """进账：以铜板形式入账。"""
+    ore = p.setdefault("ore", {})
+    ore["copper"] = ore.get("copper", 0) + int(amount)
+
+
 # 矿料兑换（双向）：2 铜 ⇄ 1 银，10 银 ⇄ 1 金
 ORE_EXCHANGE = {
     "cu2ag": (("copper", 2), ("silver", 1)),
@@ -632,10 +674,16 @@ def _capture_city(c, tc, target_city, is_cap):
                 p["city_positions"][city] = tp["city_positions"][city]
             else:
                 alloc_city_pos(c, city)
-        p["gold"] += tp["gold"]
+        # 战利品：铜/银/金板、矿仓全部矿物、兵、粮全部并入胜者
+        tore = tp.get("ore", {})
+        pore = p.setdefault("ore", {})
+        for k, v in tore.items():
+            pore[k] = pore.get(k, 0) + v
+        p["bing"] += tp["bing"]
         p["liang"] += tp["liang"]
+        loot_note = f"缴获 {tp['bing']:,} 兵、{tp['liang']:,} 粮、全部钱物"
         tp.update({
-            "gold": 0, "liang": 0, "bing": 0,
+            "ore": {}, "liang": 0, "bing": 0,
             "cities": [], "city_positions": {}, "capital": None,
             "eliminated": True, "ready_next": True,
             "explored": {}, "exp_gen": tp.get("exp_gen", 0) + 1,
@@ -644,12 +692,12 @@ def _capture_city(c, tc, target_city, is_cap):
         pending[:] = [t for t in pending if t["country"] != tc]
         _drop_diplomacy(tc)
         tp["allies"] = []
-        push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！", "ALL")
+        push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！{loot_note}。", "ALL")
         check_next_day()
     else:
-        loot_g = int(tp["gold"] * 0.3)
+        loot_g = int(money_value(tp) * 0.3)
         loot_l = int(tp["liang"] * 0.3)
-        tp["gold"] -= loot_g
+        pay_money(tp, loot_g)
         tp["liang"] -= loot_l
         tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.3))
         tp["cities"].remove(target_city)
@@ -657,7 +705,7 @@ def _capture_city(c, tc, target_city, is_cap):
         if target_city not in p["cities"]:
             p["cities"].append(target_city)
         p["city_positions"][target_city] = old_pos or {"x": 0, "z": 0}
-        p["gold"] += loot_g
+        earn_money(p, loot_g)
         p["liang"] += loot_l
         push_event(f"🏆 {c} 攻下 {tc} 的【{target_city}】！", "ALL")
 
@@ -974,8 +1022,8 @@ def register(name, guohao, country, title, old_tok=None):
         "name": name, "guohao": guohao, "country": country, "title": title,
         "color": color, "capital": None, "cities": [], "city_positions": {},
         "bing": 6000, "sword": 7000, "horse": 6758,
-        "gold": 100, "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
-        "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {},
+        "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
+        "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {"copper": 100},
         "allies": [],
     }
     tok = secrets.token_hex(16)
@@ -1084,10 +1132,10 @@ def action_upgrade_city(country, target_city):
         push_event(f"❌ 【{target_city}】正在升级中。", country)
         return
     gold_cost, ap_cost, secs = UPGRADE_COST[lv + 1]
-    if p["gold"] < gold_cost or p["ap"] < ap_cost:
-        push_event(f"❌ 升级需 {gold_cost} 两 + {ap_cost} 行动点。", country)
+    if money_value(p) < gold_cost or p["ap"] < ap_cost:
+        push_event(f"❌ 升级需 {gold_cost} 铜板 + {ap_cost} 行动点。", country)
         return
-    p["gold"] -= gold_cost
+    pay_money(p, gold_cost)
     p["ap"] -= ap_cost
     schedule("upgrade_city", country, secs, {"city": target_city, "level": lv + 1})
     push_event(
@@ -1110,20 +1158,20 @@ def _route_note(route):
 def action_scout(country, target_c):
     p = players[country]
     target_c = (target_c or "").strip()
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1 or p["gold"] < 1:
-        push_event("❌ 行动点或银两不足（需 1 行动点 + 1 两）。", country)
+    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1 or money_value(p) < 1:
+        push_event("❌ 行动点或钱不足（需 1 行动点 + 1 铜板）。", country)
         return
     if target_c not in players or players[target_c].get("eliminated"):
         push_event("❌ 目标国家无效。", country)
         return
-    p["gold"] -= 1
+    pay_money(p, 1)
     p["ap"] -= 1
     tp = players[target_c]
     if random.random() < 0.10:
         push_event(f"🕵️ 探查【{target_c}】失败，耗费 1 两。", country)
     else:
         push_event(
-            f"🕵️ 【{tp['guohao']}·{target_c}】都城：{tp['capital'] or '无'}｜城数：{len(tp['cities'])}｜兵：{tp['bing']:,}｜银：{tp['gold']:,}｜粮：{tp['liang']:,}",
+            f"🕵️ 【{tp['guohao']}·{target_c}】都城：{tp['capital'] or '无'}｜城数：{len(tp['cities'])}｜兵：{tp['bing']:,}｜钱：{money_value(tp):,} 铜板｜粮：{tp['liang']:,}",
             country,
         )
 
@@ -1137,13 +1185,13 @@ def action_buy_liang(country, amount):
         push_event("❌ 购粮需为 100 的倍数（3 两/100 斤）。", country)
         return
     cost = (amount // 100) * 3
-    if p["gold"] < cost:
-        push_event(f"❌ 银两不足，需 {cost} 两。", country)
+    if money_value(p) < cost:
+        push_event(f"❌ 钱不足，需 {cost} 铜板。", country)
         return
-    p["gold"] -= cost
+    pay_money(p, cost)
     p["liang"] += amount
     p["ap"] -= 1
-    push_event(f"🌾 购得 {amount:,} 斤粮草（耗 {cost} 两，余粮 {p['liang']:,}）。", country)
+    push_event(f"🌾 购得 {amount:,} 斤粮草（耗 {cost} 铜板，余粮 {p['liang']:,}）。", country)
 
 
 def action_buy_bing(country, amount):
@@ -1155,13 +1203,13 @@ def action_buy_bing(country, amount):
         push_event("❌ 屯兵需为 1000 的倍数（3 两/1000 兵）。", country)
         return
     cost = (amount // 1000) * 3
-    if p["gold"] < cost:
-        push_event(f"❌ 银两不足，需 {cost} 两。", country)
+    if money_value(p) < cost:
+        push_event(f"❌ 钱不足，需 {cost} 铜板。", country)
         return
-    p["gold"] -= cost
+    pay_money(p, cost)
     p["bing"] += amount
     p["ap"] -= 1
-    push_event(f"⚔️ 募得 {amount:,} 兵力（耗 {cost} 两，现有兵 {p['bing']:,}）。", country)
+    push_event(f"⚔️ 募得 {amount:,} 兵力（耗 {cost} 铜板，现有兵 {p['bing']:,}）。", country)
 
 
 def action_build_bridge(country, x, z):
@@ -1170,8 +1218,8 @@ def action_build_bridge(country, x, z):
     if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
         push_event("❌ 当前无法造桥。", country)
         return
-    if p["gold"] < BRIDGE_GOLD:
-        push_event(f"❌ 银两不足，造桥需 {BRIDGE_GOLD} 两。", country)
+    if money_value(p) < BRIDGE_GOLD:
+        push_event(f"❌ 钱不足，造桥需 {BRIDGE_GOLD} 铜板。", country)
         return
     try:
         bx, bz = float(x), float(z)
@@ -1203,7 +1251,7 @@ def action_build_bridge(country, x, z):
     else:
         axis, width = "x", 2.0
     p["ap"] -= 1
-    p["gold"] -= BRIDGE_GOLD
+    pay_money(p, BRIDGE_GOLD)
     nb = {
         "id": secrets.token_hex(5),
         "x": round(bx, 2), "z": round(bz, 2),
@@ -1290,8 +1338,8 @@ def action_raid_convoy(country, task_id):
     if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
         push_event("❌ 当前无法劫粮。", country)
         return
-    if p["gold"] < RAID_GOLD:
-        push_event(f"❌ 银两不足，劫粮需 {RAID_GOLD} 两。", country)
+    if money_value(p) < RAID_GOLD:
+        push_event(f"❌ 钱不足，劫粮需 {RAID_GOLD} 铜板。", country)
         return
     t = next((x for x in pending if x["id"] == task_id and x["kind"] == "march"), None)
     sg = None if t else next((s for s in sieges if s["id"] == task_id), None)
@@ -1317,7 +1365,7 @@ def action_raid_convoy(country, task_id):
     if sg:
         sg["atk"] = d["send_bing"] * (d["send_liang"] / 2.0)
     p["ap"] -= 1
-    p["gold"] -= RAID_GOLD
+    pay_money(p, RAID_GOLD)
     p["liang"] += int(liang_lost * 0.5)   # 劫回一半粮草
     p["bing"] += int(rebel * 0.3)         # 三成叛军来投
     push_event(
@@ -1417,8 +1465,8 @@ def action_raid_mine(country, mine_id):
     if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
         push_event("❌ 当前无法掠夺。", country)
         return
-    if p["gold"] < RAID_GOLD:
-        push_event(f"❌ 银两不足，掠夺需 {RAID_GOLD} 两。", country)
+    if money_value(p) < RAID_GOLD:
+        push_event(f"❌ 钱不足，掠夺需 {RAID_GOLD} 铜板。", country)
         return
     m = next((m for m in mines if m["id"] == mine_id), None)
     if not m:
@@ -1444,7 +1492,7 @@ def action_raid_mine(country, mine_id):
         tp["bing"] += m["miners"]   # 矿工逃回
     mines.remove(m)
     p["ap"] -= 1
-    p["gold"] -= RAID_GOLD
+    pay_money(p, RAID_GOLD)
     push_event(
         f"🔥 {p['guohao']}·{country} 掠夺了 {m['country']} 的矿队！"
         f"抢走 {tot} 单位矿石（{_ore_brief(m['loot'])}），矿工四散逃回。", "ALL")
@@ -1457,11 +1505,16 @@ def action_sell_ore(country):
     if p.get("eliminated") or not any(ore.values()):
         push_event("❌ 矿仓空空如也。", country)
         return
-    total = sum(ORE_PRICE.get(k, 0) * v for k, v in ore.items())
-    brief = _ore_brief(ore)
-    p["gold"] += round(total, 2)
-    ore.clear()
-    push_event(f"💰 {p['guohao']}·{country} 售出全部矿石（{brief}），得银 {total:.1f} 两。", "ALL")
+    total = sum(ORE_PRICE.get(k, 0) * v for k, v in ore.items() if k not in MONEY_PLATES)
+    if total <= 0:
+        push_event("❌ 没有可卖的矿石——铜/银/金板是钱币不用卖，只有石头和钻石能换钱。", country)
+        return
+    brief = _ore_brief({k: v for k, v in ore.items() if k not in MONEY_PLATES})
+    earn_money(p, round(total, 2))
+    for k in list(ore.keys()):
+        if k not in MONEY_PLATES:
+            del ore[k]
+    push_event(f"💰 {p['guohao']}·{country} 售出矿石（{brief}），得 {total:.1f} 铜板。", "ALL")
 
 
 def action_exchange_ore(country, direction):
@@ -1604,6 +1657,57 @@ def action_truce_refuse(country, target):
     if o:
         truce_offers.remove(o)
         push_event(f"🕊️ {country} 拒绝了你的停战提议。", target)
+
+
+GIFT_KEYS = ["copper", "silver", "gold", "stone", "diamond"]
+
+
+def action_gift(country, target, bing=0, liang=0, ore=None):
+    """同盟互送：兵、粮、铜/银/金板、矿仓矿物。免费即时到账。"""
+    p = players[country]
+    target = (target or "").strip()
+    tp = players.get(target)
+    if p.get("eliminated") or not tp or tp.get("eliminated"):
+        return
+    if not allied(country, target):
+        push_event("❌ 只能赠送给同盟国。", country)
+        return
+    bing = max(0, int(bing or 0))
+    liang = max(0, int(liang or 0))
+    ore = ore or {}
+    give = {k: max(0, int(ore.get(k, 0) or 0)) for k in GIFT_KEYS}
+    if not bing and not liang and not any(give.values()):
+        push_event("❌ 没有填写要赠送的东西。", country)
+        return
+    pore = p.setdefault("ore", {})
+    for k, v in give.items():
+        if pore.get(k, 0) < v:
+            push_event(f"❌ {ORE_NAMES[k]}不足。", country)
+            return
+    if p["bing"] < bing or p["liang"] < liang:
+        push_event("❌ 兵或粮不足。", country)
+        return
+    for k, v in give.items():
+        if v:
+            pore[k] = pore.get(k, 0) - v
+            if pore[k] <= 0:
+                del pore[k]
+    p["bing"] -= bing
+    p["liang"] -= liang
+    tore = tp.setdefault("ore", {})
+    parts = []
+    for k, v in give.items():
+        if v:
+            tore[k] = tore.get(k, 0) + v
+            parts.append(f"{ORE_NAMES[k]}×{v}")
+    tp["bing"] += bing
+    tp["liang"] += liang
+    if bing:
+        parts.append(f"兵 {bing:,}")
+    if liang:
+        parts.append(f"粮 {liang:,}")
+    push_event(f"🎁 {country} 赠予你：{'、'.join(parts)}。", target)
+    push_event(f"🎁 已赠予 {target}：{'、'.join(parts)}。", country)
 
 
 def action_next_day(country):
@@ -1780,7 +1884,7 @@ def build_state_payload(tok):
             "eliminated": bool(p.get("eliminated")),
             "capital": p["capital"] or "未定都",
             "bing": p["bing"],
-            "gold": p["gold"],
+            "money": money_value(p),
             "liang": p["liang"],
             "ore": p.get("ore", {}),
             "besieged": bool(next((s for s in sieges if s["target_c"] == c), None)),
