@@ -113,6 +113,7 @@
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
       <button type="button" class="gray" onclick="sendAction('next_day', {})">结束今天</button>
       <button id="btn-board" type="button" class="amber" onclick="openBoard()">🏆 排行</button>
+      <button id="btn-diplo" type="button" class="amber" onclick="openDiplo()">🕊️ 外交</button>
       <button type="button" class="gray" onclick="startTut()">教程</button>
       <button type="button" class="red" id="btn-reset" onclick="resetAll()">重置</button>
       <a href="{% url 'games:index' %}" class="back-link">返回</a>
@@ -262,6 +263,14 @@
     </div>
   </div>
 
+  <div id="pop-diplo" class="canvas-pop">
+    <div class="pop-title">🕊️ 外交</div>
+    <div id="diplo-rows" style="max-height:340px;overflow-y:auto;font-size:12px;min-width:300px;"></div>
+    <div class="pop-row" style="margin-top:6px;">
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <div id="toast-strip" class="toast-strip"></div>
 
   <!-- 小地图（战争迷雾：只显示已探索区域） -->
@@ -336,7 +345,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
+  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -468,6 +477,75 @@ function renderBoard() {
           <td style="padding:3px 6px;text-align:right;">${Number(r.score).toLocaleString()}</td>
         </tr>`).join("") + `</table>`
     : `<div style="color:#94a3b8;padding:8px 4px;">尚无国家。</div>`;
+}
+
+function openDiplo() {
+  renderDiplo();
+  placePop("pop-diplo", window.innerWidth * 0.5 - 170, 74);
+}
+
+function diploAct(act, target, hours) {
+  const params = { target };
+  if (hours) params.hours = hours;
+  sendAction(act, params);
+  setTimeout(renderDiplo, 400);
+}
+
+function renderDiplo() {
+  const wrap = document.getElementById("diplo-rows");
+  wrap.innerHTML = "";
+  if (!state || !state.registered) { wrap.innerHTML = `<div style="color:#94a3b8;">注册后可用。</div>`; return; }
+  const dip = state.diplomacy || {};
+  const truceEta = {};
+  (dip.truces || []).forEach(t => { truceEta[t.a === me.country ? t.b : t.a] = t.eta; });
+  const mkBtn = (label, cls, act, target, hours) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = cls; b.textContent = label;
+    b.style.cssText = "padding:2px 8px;font-size:11px;margin:1px 2px;";
+    b.onclick = () => diploAct(act, target, hours);
+    return b;
+  };
+  const list = state.enemies || [];
+  if (!list.length) { wrap.innerHTML = `<div style="color:#94a3b8;">暂无其他国家。</div>`; return; }
+  for (const e of list) {
+    const row = document.createElement("div");
+    row.style.cssText = "padding:5px 2px;border-bottom:1px solid #334155;";
+    const head = document.createElement("div");
+    head.style.cssText = "display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;";
+    const badges = [];
+    if (e.allied) badges.push(`<span style="color:#4ade80;">🤝同盟</span>`);
+    if (e.truced) badges.push(`<span style="color:#7dd3fc;">🕊停战 ${Math.ceil((truceEta[e.country] || 0) / 3600)}h</span>`);
+    head.innerHTML = `<span><b>${e.guohao}·${e.country}</b> ${e.online === false ? "⚫" : "🟢"}</span><span>${badges.join(" ")}</span>`;
+    row.appendChild(head);
+    const acts = document.createElement("div");
+    if (e.allied) {
+      acts.appendChild(mkBtn("💔 撕毁同盟", "gray", "ally_break", e.country));
+    } else {
+      if ((dip.allyIn || []).includes(e.country)) {
+        acts.appendChild(mkBtn("✅ 接受结盟", "green", "ally_accept", e.country));
+        acts.appendChild(mkBtn("拒绝", "gray", "ally_refuse", e.country));
+      } else if ((dip.allyOut || []).includes(e.country)) {
+        acts.innerHTML = `<span style="color:#94a3b8;">结盟请求已发出…</span>`;
+      } else {
+        acts.appendChild(mkBtn("🤝 提议结盟", "amber", "ally_offer", e.country));
+      }
+      if (!e.truced) {
+        const ti = (dip.truceIn || []).find(o => o.from === e.country);
+        if (ti) {
+          acts.appendChild(mkBtn(`✅ 接受停战${ti.hours}h`, "green", "truce_accept", e.country));
+          acts.appendChild(mkBtn("拒绝", "gray", "truce_refuse", e.country));
+        } else if ((dip.truceOut || []).includes(e.country)) {
+          const s = document.createElement("span"); s.style.color = "#94a3b8"; s.textContent = " 停战提议已发出…";
+          acts.appendChild(s);
+        } else {
+          acts.appendChild(mkBtn("🕊 停战12h", "gray", "truce_offer", e.country, 12));
+          acts.appendChild(mkBtn("48h", "gray", "truce_offer", e.country, 48));
+        }
+      }
+    }
+    row.appendChild(acts);
+    wrap.appendChild(row);
+  }
 }
 
 function confirmScout() {
@@ -1754,7 +1832,8 @@ function handleCanvasTap(sx, sy) {
       } else {
         pickedEnemy = d;
         const en = (state.enemies || []).find(e => e.country === d.country);
-        const off = en && en.online === false ? "（离线·不可攻击）" : "";
+        const off = (en && en.online === false ? "（离线·不可攻击）" : "")
+          + (en && en.allied ? "（🤝同盟）" : en && en.truced ? "（🕊停战）" : "");
         const lvName = { 2: "·郡城", 3: "·王城" }[d.lv || 1] || "";
         document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${lvName}${off}`;
         placePop("pop-enemy", sx + 10, sy - 10);
@@ -1843,6 +1922,8 @@ function applyState(data) {
   tutPlaceBubble();
   const bp = document.getElementById("pop-board");
   if (bp && bp.style.display === "block") renderBoard();
+  const dp = document.getElementById("pop-diplo");
+  if (dp && dp.style.display === "block") renderDiplo();
 
   if (!tutMode) {
     // 注册≠玩过：有城/定过都/花过行动点/有进行中任务/灭过国才算玩过

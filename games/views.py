@@ -336,6 +336,16 @@ def sandbox_api_action(request):
                 sandbox.action_breakout(c, int(body.get('send_bing', 0)), int(body.get('send_liang', 0)))
             except (TypeError, ValueError):
                 pass
+        elif act in ('ally_offer', 'ally_accept', 'ally_refuse', 'ally_break',
+                     'truce_offer', 'truce_accept', 'truce_refuse'):
+            target = body.get('target', '')
+            if act == 'truce_offer':
+                try:
+                    sandbox.action_truce_offer(c, target, int(body.get('hours', 12)))
+                except (TypeError, ValueError):
+                    pass
+            else:
+                getattr(sandbox, f'action_{act}')(c, target)
         elif act == 'destroy_bridge':
             sandbox.action_destroy_bridge(c, str(body.get('bridge_id', '')))
         elif act == 'next_day':

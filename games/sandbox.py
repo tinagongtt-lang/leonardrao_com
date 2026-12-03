@@ -14,6 +14,9 @@ bridges = []          # 桥梁：{id, x, z, country, name}
 city_levels = {}      # 城名 -> 等级 1县城/2郡城/3王城（被占领后保留）
 mines = []            # 矿队：{id,country,x,z,fromX,fromZ,miners,loot,phase,start,dur}
 sieges = []           # 围城：{id,attacker,target_c,city,send_bing,send_liang,atk,start,end,last}
+ally_offers = []      # 结盟请求：{from,to,ts}
+truce_offers = []     # 停战请求：{from,to,ts,hours}
+truces = []           # 生效停战：{a,b,until}
 event_seq = 0
 day = 1
 
@@ -101,6 +104,34 @@ def is_online(country):
     if any(tokens.get(t) == country for t, chs in online_channels.items() if chs):
         return True
     return _now() - last_seen.get(country, 0) < OFFLINE_GRACE
+
+
+def allied(a, b):
+    return b in players.get(a, {}).get("allies", [])
+
+
+def truced(a, b):
+    return any(t["until"] > _now() and
+               {t["a"], t["b"]} == {a, b} for t in truces)
+
+
+def protected_from(a, b):
+    """a 不能对 b 发起敌对行动：同盟或停战期内。返回原因或 None。"""
+    if allied(a, b):
+        return "同盟"
+    if truced(a, b):
+        return "停战期"
+    return None
+
+
+def _drop_diplomacy(c):
+    """灭国/重开时清理外交关系。"""
+    for q in players.values():
+        if c in q.get("allies", []):
+            q["allies"].remove(c)
+    ally_offers[:] = [o for o in ally_offers if c not in (o["from"], o["to"])]
+    truce_offers[:] = [o for o in truce_offers if c not in (o["from"], o["to"])]
+    truces[:] = [t for t in truces if c not in (t["a"], t["b"])]
 
 
 # ===== 程序化地形（与前端 sandbox.html 同一噪声的 Python 移植）=====
@@ -362,6 +393,9 @@ def ensure_loaded():
         city_levels.update(d.get('city_levels', {}))
         mines.extend(d.get('mines', []))
         sieges.extend(d.get('sieges', []))
+        ally_offers.extend(d.get('ally_offers', []))
+        truce_offers.extend(d.get('truce_offers', []))
+        truces.extend(d.get('truces', []))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -388,6 +422,9 @@ def save_state():
             'city_levels': city_levels,
             'mines': mines,
             'sieges': sieges,
+            'ally_offers': ally_offers,
+            'truce_offers': truce_offers,
+            'truces': truces,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -437,7 +474,8 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 
 def reset_whole_game():
-    global players, tokens, event_logs, march_trails, pending, bridges, city_levels, mines, sieges, event_seq, day
+    global players, tokens, event_logs, march_trails, pending, bridges, city_levels, mines, sieges
+    global ally_offers, truce_offers, truces, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
@@ -447,6 +485,9 @@ def reset_whole_game():
     city_levels = {}
     mines = []
     sieges = []
+    ally_offers = []
+    truce_offers = []
+    truces = []
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
@@ -537,8 +578,16 @@ def _resolve_task(t):
         # 该城正被围攻 → 攻城方援军加入围攻
         sg = next((s for s in sieges if s["target_c"] == tc and s["city"] == target_city), None)
         if sg and sg["attacker"] != c:
-            sg["atk"] += atk_s
-            push_event(f"🏰 {p['guohao']}·{c} 加入对【{target_city}】的围攻，攻城强度提升！", "ALL")
+            if allied(c, tc) or truced(c, tc):
+                # 同盟/停战国派兵抵达 → 驰援守方，削弱围攻
+                sg["atk"] -= atk_s
+                push_event(f"🤝 {p['guohao']}·{c} 驰援 {tc}！【{target_city}】围攻强度被削弱。", "ALL")
+                if sg["atk"] <= 0:
+                    sieges.remove(sg)
+                    push_event(f"🛡️ {c} 援军击溃了 {sg['attacker']} 的包围圈，{tc} 解围！", "ALL")
+            else:
+                sg["atk"] += atk_s
+                push_event(f"🏰 {p['guohao']}·{c} 加入对【{target_city}】的围攻，攻城强度提升！", "ALL")
             return
         if is_cap:
             # 围城战：都城不再一战定胜负——围攻持续消耗，守方可突围/增援
@@ -586,6 +635,8 @@ def _capture_city(c, tc, target_city, is_cap):
         })
         # 亡国者未完成的任务（迁都/行军/建城）一并取消
         pending[:] = [t for t in pending if t["country"] != tc]
+        _drop_diplomacy(tc)
+        tp["allies"] = []
         push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！", "ALL")
         check_next_day()
     else:
@@ -900,6 +951,7 @@ def register(name, guohao, country, title, old_tok=None):
         "bing": 6000, "sword": 7000, "horse": 6758,
         "gold": 100, "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
         "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {},
+        "allies": [],
     }
     tok = secrets.token_hex(16)
     tokens[tok] = country
@@ -1149,6 +1201,13 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
         push_event("❌ 目标国家无效。", country)
         return
     tp = players[target_c]
+    pact = protected_from(country, target_c)
+    besieged_help = pact and any(s["target_c"] == target_c and s["city"] == target_city for s in sieges)
+    if pact and not besieged_help:
+        push_event(f"❌ 与 {target_c} 处于{pact}关系，不能对其出兵。", country)
+        return
+    if besieged_help:
+        push_event(f"🤝 该城正被围攻——{pact}关系下你的部队将作为援军驰援 {target_c}！", country)
     if not is_online(target_c):
         push_event(f"❌ {target_c} 不在线，无法偷袭。", country)
         return
@@ -1217,6 +1276,10 @@ def action_raid_convoy(country, task_id):
     owner = t["country"] if t else sg["attacker"]
     if owner == country:
         push_event("❌ 不能劫己方粮道。", country)
+        return
+    pact = protected_from(country, owner)
+    if pact:
+        push_event(f"❌ 与 {owner} 处于{pact}关系，不能劫粮。", country)
         return
     if not is_online(owner):
         push_event(f"❌ {owner} 不在线，无法劫粮。", country)
@@ -1339,6 +1402,10 @@ def action_raid_mine(country, mine_id):
     if m["country"] == country:
         push_event("❌ 不能掠夺己方矿队。", country)
         return
+    pact = protected_from(country, m["country"])
+    if pact:
+        push_event(f"❌ 与 {m['country']} 处于{pact}关系，不能掠夺。", country)
+        return
     if not is_online(m["country"]):
         push_event(f"❌ {m['country']} 不在线，无法掠夺。", country)
         return
@@ -1388,6 +1455,112 @@ def action_destroy_bridge(country, bridge_id):
     p["ap"] -= 1
     bridges.remove(br)
     push_event(f"🧨 {p['guohao']}·{country} 拆除了【{br['name']}】。", "ALL")
+
+
+def action_ally_offer(country, target):
+    """发出结盟请求；若对方已向我方发过请求则直接结成同盟。"""
+    p = players[country]
+    target = (target or "").strip()
+    tp = players.get(target)
+    if p.get("eliminated") or not tp or tp.get("eliminated") or target == country:
+        return
+    if allied(country, target):
+        push_event(f"❌ 你与 {target} 已是同盟。", country)
+        return
+    if next((o for o in ally_offers if o["from"] == target and o["to"] == country), None):
+        # 对方已请求 → 互相同意，结盟成功
+        ally_offers[:] = [o for o in ally_offers if not (o["from"] == target and o["to"] == country)]
+        p.setdefault("allies", []).append(target)
+        tp.setdefault("allies", []).append(country)
+        truces[:] = [t for t in truces if {t["a"], t["b"]} != {country, target}]
+        push_event(f"🤝 {country} 与 {target} 结为同盟！互不攻击，共享探索视野，可互相驰援。", "ALL")
+        return
+    if next((o for o in ally_offers if o["from"] == country and o["to"] == target), None):
+        push_event("❌ 已向该国发出过结盟请求。", country)
+        return
+    ally_offers.append({"from": country, "to": target, "ts": _now()})
+    push_event(f"📜 {country} 向你发出结盟请求，到【外交】面板接受或拒绝。", target)
+
+
+def action_ally_accept(country, target):
+    target = (target or "").strip()
+    tp = players.get(target)
+    o = next((o for o in ally_offers if o["from"] == target and o["to"] == country), None)
+    if not o or not tp or tp.get("eliminated"):
+        push_event("❌ 没有该国的结盟请求。", country)
+        return
+    ally_offers.remove(o)
+    players[country].setdefault("allies", []).append(target)
+    tp.setdefault("allies", []).append(country)
+    truces[:] = [t for t in truces if {t["a"], t["b"]} != {country, target}]
+    push_event(f"🤝 {country} 与 {target} 结为同盟！互不攻击，共享探索视野。", "ALL")
+
+
+def action_ally_refuse(country, target):
+    target = (target or "").strip()
+    o = next((o for o in ally_offers if o["from"] == target and o["to"] == country), None)
+    if o:
+        ally_offers.remove(o)
+        push_event(f"📜 {country} 拒绝了你的结盟请求。", target)
+
+
+def action_ally_break(country, target):
+    target = (target or "").strip()
+    p = players[country]
+    if target not in p.get("allies", []):
+        return
+    p["allies"].remove(target)
+    if country in players.get(target, {}).get("allies", []):
+        players[target]["allies"].remove(country)
+    push_event(f"💔 {country} 撕毁了与 {target} 的同盟！", "ALL")
+
+
+def action_truce_offer(country, target, hours=12):
+    """停战协议：双方互不攻击，持续 hours 小时（默认 12）。对方也提议即生效。"""
+    p = players[country]
+    target = (target or "").strip()
+    tp = players.get(target)
+    if p.get("eliminated") or not tp or tp.get("eliminated") or target == country:
+        return
+    if allied(country, target):
+        push_event("❌ 同盟之间无需停战。", country)
+        return
+    if truced(country, target):
+        push_event(f"❌ 与 {target} 已在停战期内。", country)
+        return
+    hours = max(1, min(72, int(hours or 12)))
+    o = next((o for o in truce_offers if o["from"] == target and o["to"] == country), None)
+    if o:
+        truce_offers.remove(o)
+        until = _now() + min(hours, o["hours"]) * 3600
+        truces.append({"a": country, "b": target, "until": until})
+        push_event(f"🕊️ {country} 与 {target} 达成停战协议，{int((until - _now()) / 3600)} 小时内互不攻击！", "ALL")
+        return
+    if next((o for o in truce_offers if o["from"] == country and o["to"] == target), None):
+        push_event("❌ 已向该国发出过停战请求。", country)
+        return
+    truce_offers.append({"from": country, "to": target, "ts": _now(), "hours": hours})
+    push_event(f"🕊️ {country} 提议停战 {hours} 小时，到【外交】面板接受或拒绝。", target)
+
+
+def action_truce_accept(country, target):
+    target = (target or "").strip()
+    o = next((o for o in truce_offers if o["from"] == target and o["to"] == country), None)
+    if not o:
+        push_event("❌ 没有该国的停战请求。", country)
+        return
+    truce_offers.remove(o)
+    until = _now() + o["hours"] * 3600
+    truces.append({"a": country, "b": target, "until": until})
+    push_event(f"🕊️ {country} 与 {target} 达成停战协议，{o['hours']} 小时内互不攻击！", "ALL")
+
+
+def action_truce_refuse(country, target):
+    target = (target or "").strip()
+    o = next((o for o in truce_offers if o["from"] == target and o["to"] == country), None)
+    if o:
+        truce_offers.remove(o)
+        push_event(f"🕊️ {country} 拒绝了你的停战提议。", target)
 
 
 def action_next_day(country):
@@ -1532,17 +1705,20 @@ def build_state_payload(tok):
         }
 
     p = players[c]
-    # 战争迷雾：探索集只在变化（新增格子/灭国清零）时全量下发，否则发 null 复用客户端缓存
-    expl = p.get("explored", {})
-    sig = (p.get("exp_gen", 0), len(expl))
+    # 战争迷雾：探索集 = 自己 + 同盟共享（共享视野含盟友点亮的区域）
+    shared = set(p.get("explored", {}).keys())
+    for a in p.get("allies", []):
+        shared.update(players.get(a, {}).get("explored", {}).keys())
+    sig = (p.get("exp_gen", 0), len(shared))
     if _exp_sig.get(tok) != sig:
         _exp_sig[tok] = sig
-        explored_out = list(expl.keys())
+        explored_out = list(shared)
     else:
         explored_out = None
     enemies = [
         {"country": oc, "guohao": info["guohao"], "cities": list(info["cities"]),
-         "online": is_online(oc)}
+         "online": is_online(oc),
+         "allied": allied(c, oc), "truced": truced(c, oc)}
         for oc, info in players.items()
         if oc != c and not info.get("eliminated")
     ]
@@ -1565,8 +1741,19 @@ def build_state_payload(tok):
             "liang": p["liang"],
             "ore": p.get("ore", {}),
             "besieged": bool(next((s for s in sieges if s["target_c"] == c), None)),
+            "allies": p.get("allies", []),
         },
         "enemies": enemies,
+        "diplomacy": {
+            "allyIn": [o["from"] for o in ally_offers if o["to"] == c],
+            "allyOut": [o["to"] for o in ally_offers if o["from"] == c],
+            "truceIn": [{"from": o["from"], "hours": o["hours"]} for o in truce_offers if o["to"] == c],
+            "truceOut": [o["to"] for o in truce_offers if o["from"] == c],
+            "truces": [
+                {"a": t["a"], "b": t["b"], "eta": max(0, int(t["until"] - _now()))}
+                for t in truces if t["until"] > _now() and c in (t["a"], t["b"])
+            ],
+        },
         "explored": explored_out,
         "board": build_board(),
         "nodes": build_scene_nodes(),
