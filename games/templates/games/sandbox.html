@@ -135,7 +135,19 @@
     <div class="pop-row">
       <button type="button" class="green" onclick="confirmSetCapital()">设为都城 / 迁都</button>
       <button type="button" class="gray" id="btn-upgrade" onclick="confirmUpgrade()">升级</button>
+      <button type="button" class="green" id="btn-breakout" style="display:none" onclick="showBreakoutPop()">⚔ 突围</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
+  <!-- 2b. 突围：耗兵+粮削减围攻强度 -->
+  <div id="pop-breakout" class="canvas-pop">
+    <div class="pop-title">突围解围</div>
+    <div class="pop-row"><input type="number" id="bo-bing" min="100" step="100" placeholder="突围兵力"></div>
+    <div class="pop-row"><input type="number" id="bo-liang" min="10" step="10" placeholder="随军粮草"></div>
+    <div class="pop-row">
+      <button type="button" class="green" onclick="confirmBreakout()">⚔ 发起突围</button>
+      <button type="button" class="gray" onclick="hidePops()">取消</button>
     </div>
   </div>
 
@@ -324,7 +336,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
+  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -514,6 +526,22 @@ function confirmUpgrade() {
   pickedOwn = null;
   hidePops();
   sendAction("upgrade_city", { target_city: city });
+}
+
+function showBreakoutPop() {
+  const el = document.getElementById("pop-breakout");
+  const own = document.getElementById("pop-own");
+  if (own) { el.style.left = own.style.left; el.style.top = own.style.top; }
+  hidePops();
+  el.style.display = "block";
+}
+
+function confirmBreakout() {
+  const b = parseInt(document.getElementById("bo-bing").value || "0", 10);
+  const l = parseInt(document.getElementById("bo-liang").value || "0", 10);
+  if (b <= 0 || l <= 0) { alert("请填写突围兵力和粮草"); return; }
+  hidePops();
+  sendAction("breakout", { send_bing: b, send_liang: l });
 }
 
 function confirmMine() {
@@ -1139,6 +1167,31 @@ function drawMines(ctx, w, h) {
   }
 }
 
+function drawSieges(ctx, w, h) {
+  const sieges = (state && state.sieges) || (tutMode && tutState && tutState.sieges) || [];
+  if (!sieges.length) return;
+  const now = Date.now() / 1000;
+  for (const s of sieges) {
+    const p = worldTo25D(s.x, 0.35, s.z, w, h);
+    const pulse = 26 + Math.sin(now * 5) * 4;
+    ctx.save();
+    ctx.strokeStyle = "rgba(239, 68, 68, 0.9)";
+    ctx.lineWidth = 3;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, pulse, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 0.35;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy, pulse + 8, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+    // 围城进度弧：圈随时间走完
+    const frac = s.end > s.start ? Math.min(1, (now - s.start) / (s.end - s.start)) : 0;
+    ctx.beginPath();
+    ctx.arc(p.sx, p.sy, pulse + 8, -Math.PI / 2, -Math.PI / 2 + frac * Math.PI * 2);
+    ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 3.5; ctx.stroke();
+    ctx.restore();
+  }
+}
+
 function drawConvoys(ctx, w, h) {
   const convoys = (state && state.convoys) || [];
   const meCountry = state && state.me ? state.me.country : "";
@@ -1199,16 +1252,18 @@ function drawConvoys(ctx, w, h) {
     ctx.fillStyle = "#fff";
     ctx.fillText(icon, mx, my + 0.5);
 
-    // 敌方行军车队可点：记录命中区供劫粮
-    if (cv.kind === "march" && cv.country !== meCountry) {
+    // 敌方行军/围城部队可点：记录命中区供劫粮
+    if ((cv.kind === "march" || cv.kind === "siege") && cv.country !== meCountry) {
       convoyHitboxes.push({ sx: mx, sy: my, r: 14, data: cv });
     }
 
-    // 标签：兵力+粮道或迁都目标 + 剩余时间
+    // 标签：兵力+粮道或迁都/围城目标 + 剩余时间
     const eta = Math.max(0, Math.ceil(cv.dur - (nowReal - cv.start)));
     const label = cv.kind === "move_capital"
       ? `${cv.guohao} 迁都 →${cv.targetCity} ${eta}s`
-      : `⚔ ${Number(cv.bing || 0).toLocaleString()} · 粮 ${Number(cv.liang || 0).toLocaleString()} →${cv.targetCity} ${eta}s`;
+      : cv.kind === "siege"
+        ? `🏰 ${cv.guohao} 围攻${cv.targetCity} ${eta}s`
+        : `⚔ ${Number(cv.bing || 0).toLocaleString()} · 粮 ${Number(cv.liang || 0).toLocaleString()} →${cv.targetCity} ${eta}s`;
     ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
     const tw = ctx.measureText(label).width + 10;
     if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(mx - tw / 2, my - 28, tw, 16, 5); }
@@ -1361,6 +1416,7 @@ function render25D() {
   drawMarchTrails(ctx, nowSec, w, h);
   drawBridges(ctx, w, h);
   drawConvoys(ctx, w, h);
+  drawSieges(ctx, w, h);
   drawMines(ctx, w, h);
 
   if (pendingSpot) {
@@ -1693,6 +1749,7 @@ function handleCanvasTap(sx, sy) {
         if (upg) { ub.disabled = true; ub.textContent = `升级中 ${upg.eta}s`; }
         else if (!cost) { ub.disabled = true; ub.textContent = "已至王城"; }
         else { ub.disabled = false; ub.textContent = cost; }
+        document.getElementById("btn-breakout").style.display = (d.isCapital && me.besieged) ? "" : "none";
         placePop("pop-own", sx + 10, sy - 10);
       } else {
         pickedEnemy = d;
@@ -1770,6 +1827,10 @@ function applyState(data) {
       const nowSec = Date.now() / 1000;
       document.getElementById("h-pending-txt").textContent =
         pend.map(t => `${kindName[t.kind] || t.kind} ${Math.max(0, Math.ceil(t.eta != null ? t.eta : t.finish - nowSec))}s`).join(" · ");
+      if (me.besieged) document.getElementById("h-pending-txt").textContent = "🔥 都城被围！快突围/迁都 · " + document.getElementById("h-pending-txt").textContent;
+    } else if (me.besieged) {
+      pendEl.style.display = "";
+      document.getElementById("h-pending-txt").textContent = "🔥 都城被围！快突围/迁都";
     } else {
       pendEl.style.display = "none";
     }
