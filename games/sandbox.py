@@ -1255,6 +1255,9 @@ def action_abdicate(country, heir):
     """禅让退位：指定继承人名后交出国家控制权，国家转为离线（受离线保护）。
     之后以该名字注册的人将自动继承此国（国号/国名不可改）。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     heir = (heir or "").strip()
     if p.get("eliminated") or not heir or len(heir) > MAX_FIELD_LEN:
         push_event("❌ 请填写有效的继承人名。", country)
@@ -1357,6 +1360,9 @@ def action_set_capital(country, target_cap):
 def action_upgrade_city(country, target_city):
     """升级城池：县城→郡城→王城，耗银+行动点，延时完工。被占领的城保留等级。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target_city = (target_city or "").strip()
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法升级城池。", country)
@@ -1398,6 +1404,9 @@ def _route_note(route):
 
 def action_scout(country, target_c):
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target_c = (target_c or "").strip()
     if p.get("eliminated") or p["ap"] < 1 or money_value(p) < 1:
         push_event("❌ 行动点或钱不足（需 1 行动点 + 1 铜板）。", country)
@@ -1419,6 +1428,9 @@ def action_scout(country, target_c):
 
 def action_buy_liang(country, amount):
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法屯粮。", country)
         return
@@ -1437,6 +1449,9 @@ def action_buy_liang(country, amount):
 
 def action_buy_bing(country, amount):
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法屯兵。", country)
         return
@@ -1457,6 +1472,9 @@ def action_buy_bing(country, amount):
 def action_upgrade_weapon(country):
     """升级武器：全军换下一级装备，耗 兵力×0.01 铜板。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     lv = p.get("weapon", 1)
     if p.get("eliminated") or lv >= WEAPON_MAX:
         push_event("❌ 已是最高级武器【宝刀】。", country)
@@ -1478,6 +1496,9 @@ def action_upgrade_weapon(country):
 def action_build_bridge(country, x, z):
     """提前在河流/湖泊上选点造桥。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法造桥。", country)
         return
@@ -1528,6 +1549,9 @@ def action_build_bridge(country, x, z):
 
 def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True):
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target_c = (target_c or "").strip()
     target_city = (target_city or "").strip()
     if p.get("eliminated") or p["ap"] < 1:
@@ -1603,6 +1627,9 @@ RAID_GOLD = 10  # 劫粮耗银
 def action_raid_convoy(country, task_id):
     """劫敌方行军粮道：粮草飞速损耗，40-60% 士兵哗变反叛。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法劫粮。", country)
         return
@@ -1649,6 +1676,9 @@ def action_raid_convoy(country, task_id):
 def action_breakout(country, send_bing, send_liang):
     """守方突围：耗兵+粮直接削减围攻强度，削光则解围。耗 1 行动点。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法突围。", country)
         return
@@ -1680,6 +1710,9 @@ def _flat_nodes():
 def action_send_miners(country, x, z, miners):
     """派矿工去指定地点采矿：行军抵达后驻扎采 90 秒，然后自动回城结矿。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法派矿工。", country)
         return
@@ -1719,6 +1752,9 @@ def action_send_miners(country, x, z, miners):
 def action_recall_mine(country, mine_id):
     """撤回己方矿队：带上已采的矿即刻返程。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     m = next((m for m in mines if m["id"] == mine_id), None)
     if not m or m["country"] != country or p.get("eliminated"):
         push_event("❌ 矿队无效。", country)
@@ -1733,6 +1769,9 @@ def action_recall_mine(country, mine_id):
 def action_raid_mine(country, mine_id):
     """掠夺他国矿队：抢走全部存矿，矿工逃散回家。耗 1 行动点 + 10 两。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法掠夺。", country)
         return
@@ -1775,6 +1814,9 @@ def action_raid_mine(country, mine_id):
 def action_sell_ore(country):
     """矿仓全部出售换银两。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     ore = p.setdefault("ore", {})
     if p.get("eliminated") or not any(ore.values()):
         push_event("❌ 矿仓空空如也。", country)
@@ -1794,6 +1836,9 @@ def action_sell_ore(country):
 def action_exchange_ore(country, direction, n=1):
     """矿料兑换：2铜⇄1银，10银⇄1金。免费即时。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     spec = ORE_EXCHANGE.get(direction)
     n = max(0, int(n or 0))
     if not spec or p.get("eliminated") or not n:
@@ -1814,6 +1859,9 @@ def action_exchange_ore(country, direction, n=1):
 def action_destroy_bridge(country, bridge_id):
     """拆除自己国家的桥。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法拆桥。", country)
         return
@@ -1832,6 +1880,9 @@ def action_destroy_bridge(country, bridge_id):
 def action_ally_offer(country, target):
     """发出结盟请求；若对方已向我方发过请求则直接结成同盟。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target = (target or "").strip()
     tp = players.get(target)
     if p.get("eliminated") or not tp or tp.get("eliminated") or target == country:
@@ -1879,6 +1930,9 @@ def action_ally_refuse(country, target):
 def action_ally_break(country, target):
     target = (target or "").strip()
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     if target not in p.get("allies", []):
         return
     p["allies"].remove(target)
@@ -1890,6 +1944,9 @@ def action_ally_break(country, target):
 def action_truce_offer(country, target, hours=12):
     """停战协议：双方互不攻击，持续 hours 小时（默认 12）。对方也提议即生效。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target = (target or "").strip()
     tp = players.get(target)
     if p.get("eliminated") or not tp or tp.get("eliminated") or target == country:
@@ -1941,6 +1998,9 @@ GIFT_KEYS = ["copper", "silver", "gold", "stone", "diamond"]
 def action_gift(country, target, bing=0, liang=0, ore=None):
     """同盟互送：兵、粮、铜/银/金板、矿仓矿物。免费即时到账。"""
     p = players[country]
+    if not p.get("capital") or p["capital"] == "未定都":
+        push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
+        return
     target = (target or "").strip()
     tp = players.get(target)
     if p.get("eliminated") or not tp or tp.get("eliminated"):
