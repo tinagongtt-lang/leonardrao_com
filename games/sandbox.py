@@ -1998,6 +1998,10 @@ def action_ally_break(country, target):
     p["allies"].remove(target)
     if country in players.get(target, {}).get("allies", []):
         players[target]["allies"].remove(country)
+    # 给对方发通知（payload 持久下发，离线者上线也能收到）
+    notes = players[target].setdefault("notices", [])
+    notes.append({"kind": "ally_broken", "from": country, "ts": _now()})
+    del notes[:-20]
     push_event(f"💔 {country} 撕毁了与 {target} 的同盟！", "ALL")
 
 
@@ -2285,6 +2289,7 @@ def build_state_payload(tok):
             "ore": p.get("ore", {}),
             "besieged": bool(next((s for s in sieges if s["target_c"] == c), None)),
             "allies": p.get("allies", []),
+            "notices": p.get("notices", []),
             "weapon": p.get("weapon", 1),
         },
         "enemies": enemies,

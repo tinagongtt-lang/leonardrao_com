@@ -656,11 +656,22 @@ function showOfferPop(o) {
   const names = (state && state.enemies) || [];
   const en = names.find(e => e.country === o.from);
   const who = en ? `${en.guohao}·${o.from}` : o.from;
-  document.getElementById("pop-offer-text").textContent =
-    o.kind === "ally" ? `${who} 提议与你结盟（互不攻击+视野共享+可驰援）`
-                      : `${who} 提议停战 ${o.hours} 小时`;
-  document.getElementById("offer-accept").onclick = () => { diploAct(o.kind === "ally" ? "ally_accept" : "truce_accept", o.from); offerDone(); };
-  document.getElementById("offer-refuse").onclick = () => { diploAct(o.kind === "ally" ? "ally_refuse" : "truce_refuse", o.from); offerDone(); };
+  const acc = document.getElementById("offer-accept");
+  const ref = document.getElementById("offer-refuse");
+  if (o.kind === "ally_broken") {
+    document.getElementById("pop-offer-text").textContent = `💔 ${who} 撕毁了与你们的同盟！`;
+    acc.style.display = "none";
+    ref.textContent = "知道了";
+    ref.onclick = offerDone;
+  } else {
+    document.getElementById("pop-offer-text").textContent =
+      o.kind === "ally" ? `${who} 提议与你结盟（互不攻击+视野共享+可驰援）`
+                        : `${who} 提议停战 ${o.hours} 小时`;
+    acc.style.display = "";
+    ref.textContent = "❌ 拒绝";
+    acc.onclick = () => { diploAct(o.kind === "ally" ? "ally_accept" : "truce_accept", o.from); offerDone(); };
+    ref.onclick = () => { diploAct(o.kind === "ally" ? "ally_refuse" : "truce_refuse", o.from); offerDone(); };
+  }
   placePop("pop-offer", window.innerWidth * 0.5 - 140, 74);
 }
 
@@ -674,11 +685,12 @@ function offerDone() {
 function checkOffers(data) {
   const dip = data.diplomacy || {};
   const incoming = [
-    ...(dip.allyIn || []).map(c => ({ kind: "ally", from: c })),
-    ...(dip.truceIn || []).map(o => ({ kind: "truce", from: o.from, hours: o.hours })),
+    ...(dip.allyIn || []).map(c => ({ kind: "ally", from: c, id: "ally:" + c })),
+    ...(dip.truceIn || []).map(o => ({ kind: "truce", from: o.from, hours: o.hours, id: "truce:" + o.from })),
+    ...((data.me && data.me.notices) || []).map(n => ({ kind: n.kind, from: n.from, id: n.kind + ":" + n.from + ":" + n.ts })),
   ];
-  const fresh = incoming.filter(o => !seenOffers.has(o.kind + ":" + o.from));
-  incoming.forEach(o => seenOffers.add(o.kind + ":" + o.from));
+  const fresh = incoming.filter(o => !seenOffers.has(o.id));
+  incoming.forEach(o => seenOffers.add(o.id));
   if (!fresh.length) return;
   offerQueue.push(...fresh);
   const kick = () => { const o = offerQueue.shift(); if (o) showOfferPop(o); };
