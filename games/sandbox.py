@@ -117,6 +117,7 @@ ORE_EXCHANGE = {
     "au2ag": (("gold", 1), ("silver", 10)),
 }
 MINE_WORK_SECS = 90       # 驻扎采矿时长
+MINE_LOOT_CAP = 1000      # 单次采矿矿石总量上限，采满提前返程
 MINE_ROLL_SECS = 4        # 每个矿工每 4 秒产 1 单位
 MINE_MAX_PER_COUNTRY = 3
 MINE_MOUNTAIN_MULT = 2    # 山地（≥100m）产量翻倍
@@ -824,6 +825,8 @@ def update_mines(now):
             while m["next_roll"] <= now < m["work_end"]:
                 m["next_roll"] += MINE_ROLL_SECS
                 for _ in range(m["miners"] * mult):
+                    if sum(m["loot"].values()) >= MINE_LOOT_CAP:
+                        break
                     r = random.random()
                     acc = 0.0
                     for ot, pr in ORE_ROLL:
@@ -832,9 +835,12 @@ def update_mines(now):
                             m["loot"][ot] = m["loot"].get(ot, 0) + 1
                             break
                 changed += 1
-            if now >= m["work_end"]:
+            # 采满上限或到期 → 提前返程
+            if now >= m["work_end"] or sum(m["loot"].values()) >= MINE_LOOT_CAP:
                 m["phase"] = "return"
                 m["start"] = now
+                if now < m["work_end"]:
+                    push_event(f"⛏ {m['country']} 的矿队采满 {MINE_LOOT_CAP} 单位矿，提前返程。", "ALL")
                 changed += 1
         elif m["phase"] == "return":
             if now >= m["start"] + m["dur"]:
@@ -1529,7 +1535,7 @@ def action_breakout(country, send_bing, send_liang):
         push_event(f"🛡️ {country} 突围成功！【{s['city']}】解围，{s['attacker']} 溃散！", "ALL")
 
 
-MINE_MAX_MINERS = 2000
+MINE_MAX_MINERS = 1000
 
 
 def _flat_nodes():

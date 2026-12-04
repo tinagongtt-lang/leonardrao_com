@@ -223,7 +223,7 @@
   <div id="pop-mine" class="canvas-pop">
     <div id="pop-mine-title" class="pop-title">在此采矿</div>
     <div class="pop-row">
-      <input id="inp-mine-num" type="number" min="10" value="500" placeholder="矿工数" />
+      <input id="inp-mine-num" type="number" min="10" max="1000" value="500" placeholder="矿工数（≤1000）" />
       <button type="button" class="amber" onclick="confirmMine()">派出矿工</button>
       <button type="button" class="gray" onclick="hidePops()">取消</button>
     </div>
@@ -2160,7 +2160,7 @@ const TUT_STEPS = [
   { key: "flee", on: "set_capital", auto2: "fleeResolved", spawn: "attackCapital",
     text: "⑧ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
   { key: "mine", hl: "btn-mine", on: "mine",
-    text: "⑨ 点【挖矿】→ 点地图<b>空地</b>（山地产量 ×2）→ 派出矿工。他们会行军过去采 90 秒矿再回家。" },
+    text: "⑨ 点【挖矿】→ 点地图<b>空地</b>（山地产量 ×2）→ 派出矿工（≤1000 人）。他们会行军过去采矿（上限 1000 矿）再回家。" },
   { key: "waitmine", auto: "mineDone",
     text: "矿工采矿中：石头 80% / 铜 15% / 银 3% / 金 2% / 钻石 0.01%……教程加速了，等他们回来。" },
   { key: "sellore", hl: "btn-ore", on: "sell_ore",
