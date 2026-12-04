@@ -17,6 +17,8 @@ sieges = []           # 围城：{id,attacker,target_c,city,send_bing,send_liang
 ally_offers = []      # 结盟请求：{from,to,ts}
 truce_offers = []     # 停战请求：{from,to,ts,hours}
 truces = []           # 生效停战：{a,b,until}
+era = {"kind": "multi", "dynasty": None, "n": 0}   # 当前纪元
+era_history = []      # 史书：[{day,kind,text,...}]
 event_seq = 0
 day = 1
 
@@ -445,6 +447,8 @@ def ensure_loaded():
         ally_offers.extend(d.get('ally_offers', []))
         truce_offers.extend(d.get('truce_offers', []))
         truces.extend(d.get('truces', []))
+        era.update(d.get('era', {}))
+        era_history.extend(d.get('era_history', []))
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -474,6 +478,8 @@ def save_state():
             'ally_offers': ally_offers,
             'truce_offers': truce_offers,
             'truces': truces,
+            'era': era,
+            'era_history': era_history[-200:],
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -524,7 +530,7 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 def reset_whole_game():
     global players, tokens, event_logs, march_trails, pending, bridges, city_levels, mines, sieges
-    global ally_offers, truce_offers, truces, event_seq, day
+    global ally_offers, truce_offers, truces, era, era_history, event_seq, day
     players = {}
     tokens = {}
     event_logs = []
@@ -537,6 +543,8 @@ def reset_whole_game():
     ally_offers = []
     truce_offers = []
     truces = []
+    era = {"kind": "multi", "dynasty": None, "n": 0}
+    era_history = []
     event_seq = 0
     day = 1
     push_event("🔄 整局已重置，请重新建国。", "ALL")
@@ -694,6 +702,7 @@ def _capture_city(c, tc, target_city, is_cap):
         tp["allies"] = []
         push_event(f"🔥 {c} 攻破 {tc} 都城【{target_city}】，{tc} 灭国！{loot_note}。", "ALL")
         check_next_day()
+        update_era()
     else:
         loot_g = int(money_value(tp) * 0.3)
         loot_l = int(tp["liang"] * 0.3)
@@ -708,6 +717,7 @@ def _capture_city(c, tc, target_city, is_cap):
         earn_money(p, loot_g)
         p["liang"] += loot_l
         push_event(f"🏆 {c} 攻下 {tc} 的【{target_city}】！", "ALL")
+        update_era()
 
 
 def _explore_circle(expl, x, z, r):
@@ -917,6 +927,7 @@ def _start_ticker():
             with lock:
                 n = (process_pending() + update_exploration(_now()) + update_mines(_now())
                      + update_sieges(_now()) + update_offline_ready(_now()))
+                update_era()
             if n:
                 save_state()
                 try:
@@ -967,6 +978,77 @@ def check_next_day():
             p["ready_next"] = False
             p["ap"] = 20
         push_event(f"🌅 进入第 {day} 天，行动点恢复至 20。", "ALL")
+
+
+# ===== 朝代纪元 =====
+HAN_NUM = {1: "一", 2: "两", 3: "三", 4: "四", 5: "五",
+           6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
+
+
+def han_num(n):
+    if n <= 10:
+        return HAN_NUM.get(n, str(n))
+    if n < 20:
+        return "十" + HAN_NUM.get(n - 10, "")
+    tens, ones = divmod(n, 10)
+    return HAN_NUM.get(tens, str(tens)) + "十" + (HAN_NUM.get(ones, "") if ones else "")
+
+
+def _alive_countries():
+    return [c for c, p in players.items() if not p.get("eliminated")]
+
+
+def era_label():
+    if era["kind"] == "dynasty":
+        return f"{era.get('dynasty_guohao', '?')}朝"
+    if era.get("n", 0) >= 2:
+        return f"{han_num(era['n'])}国时期"
+    return "未定时期"
+
+
+def update_era():
+    """重算纪元：朝代存活→保持；朝代亡→剩1国开新朝、剩多国回多国时期；
+    多国时期数量变化也记录。任何状态更换写史书 + 广播事件。"""
+    alive = _alive_countries()
+    dyn = era.get("dynasty")
+    dyn_alive = dyn in players and not players[dyn].get("eliminated")
+    if dyn_alive:
+        desired = {"kind": "dynasty", "dynasty": dyn,
+                   "dynasty_guohao": players[dyn]["guohao"], "n": 1}
+    elif len(alive) == 1:
+        w = alive[0]
+        desired = {"kind": "dynasty", "dynasty": w,
+                   "dynasty_guohao": players[w]["guohao"], "n": 1}
+    else:
+        desired = {"kind": "multi", "dynasty": None,
+                   "dynasty_guohao": None, "n": len(alive)}
+    if (desired["kind"], desired.get("dynasty"), desired["n"]) == \
+       (era["kind"], era.get("dynasty"), era.get("n", 0)):
+        return
+    era.update(desired)
+    if era["kind"] == "dynasty":
+        w = era["dynasty"]
+        wp = players[w]
+        entry = {
+            "day": day, "kind": "dynasty", "dynasty": wp["guohao"],
+            "emperor": f"{wp['title']}·{wp['name']}", "country": w,
+            "text": f"👑 【{wp['guohao']}朝】开朝！开国皇帝 {wp['title']}·{wp['name']}（{wp['guohao']}·{w}）",
+        }
+        era_history.append(entry)
+        push_event(f"👑 {wp['guohao']}·{w} 统一天下，建立【{wp['guohao']}朝】！后来者皆为反叛王。", "ALL")
+    else:
+        n = era["n"]
+        cs = [{"country": c, "guohao": players[c]["guohao"],
+               "name": players[c]["name"], "title": players[c]["title"]}
+              for c in alive]
+        listing = "、".join(f"{x['guohao']}·{x['country']}（{x['title']}·{x['name']}）" for x in cs)
+        entry = {
+            "day": day, "kind": "multi", "n": n, "countries": cs,
+            "text": f"⚔️ 【{han_num(n)}国时期】{('　诸侯：' + listing) if cs else ''}",
+        }
+        era_history.append(entry)
+        push_event(f"⚔️ 天下进入【{han_num(n)}国时期】！", "ALL")
+    del era_history[:-200]
 
 
 def suggest_city_name(country):
@@ -1029,6 +1111,18 @@ def register(name, guohao, country, title, old_tok=None):
     tok = secrets.token_hex(16)
     tokens[tok] = country
     push_event(f"🎺 {name} 建立【{guohao}·{country}】。", "ALL")
+    # 朝代时期加入者视为反叛王：记入史书，朝代状态不变
+    if era.get("kind") == "dynasty" and era.get("dynasty") in players \
+            and not players[era["dynasty"]].get("eliminated"):
+        entry = {
+            "day": day, "kind": "rebel", "country": country,
+            "name": name, "guohao": guohao, "dynasty": era["dynasty_guohao"],
+            "text": f"⚔️ {name} 于【{era['dynasty_guohao']}朝】起兵反叛，建【{guohao}·{country}】。",
+        }
+        era_history.append(entry)
+        del era_history[:-200]
+        push_event(f"⚔️ {name} 起兵反叛【{era['dynasty_guohao']}朝】！", "ALL")
+    update_era()
     return True, tok
 
 
@@ -1848,6 +1942,9 @@ def build_state_payload(tok):
             "sieges": sieges_out,
             "bridges": bridges,
             "board": build_board(),
+            "era": {"kind": era["kind"], "label": era_label(),
+                    "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
+            "eraHistory": era_history[-200:],
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
 
@@ -1903,6 +2000,9 @@ def build_state_payload(tok):
         },
         "explored": explored_out,
         "board": build_board(),
+        "era": {"kind": era["kind"], "label": era_label(),
+                "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
+        "eraHistory": era_history[-200:],
         "nodes": build_scene_nodes(),
         "trails": live_trails,
         "convoys": convoys,

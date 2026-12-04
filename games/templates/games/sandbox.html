@@ -96,6 +96,8 @@
     <div class="hud-group">
       <span id="h-country" class="hud-stat"><b>未建国</b></span>
       <span class="hud-stat">第 <b id="h-day">1</b> 天</span>
+      <span class="hud-stat" title="当前纪元"><b id="h-era"></b></span>
+      <button id="btn-history" type="button" class="gray" onclick="openHistory()">📜 史书</button>
       <span class="hud-stat">行动 <b id="h-ap">20</b></span>
       <span class="hud-stat">都城 <b id="h-cap">无</b></span>
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
@@ -270,6 +272,14 @@
     </div>
   </div>
 
+  <div id="pop-history" class="canvas-pop">
+    <div class="pop-title">📜 史书</div>
+    <div id="history-rows" style="max-height:360px;overflow-y:auto;font-size:12px;min-width:320px;"></div>
+    <div class="pop-row" style="margin-top:6px;">
+      <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+  </div>
+
   <div id="pop-diplo" class="canvas-pop">
     <div class="pop-title">🕊️ 外交</div>
     <div id="diplo-rows" style="max-height:340px;overflow-y:auto;font-size:12px;min-width:300px;"></div>
@@ -369,7 +379,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
+  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -530,6 +540,18 @@ function confirmGift() {
   });
   giftTarget = null;
   setTimeout(openDiplo, 400);
+}
+
+function openHistory() {
+  const rows = (state && state.eraHistory) || [];
+  document.getElementById("history-rows").innerHTML = rows.length
+    ? [...rows].reverse().map(e => {
+        const color = e.kind === "dynasty" ? "#fbbf24" : e.kind === "rebel" ? "#f87171" : "#7dd3fc";
+        return `<div style="padding:5px 2px;border-bottom:1px solid #334155;color:${color};">
+          <span style="color:#94a3b8;font-size:11px;">第${e.day}天</span> ${e.text}</div>`;
+      }).join("")
+    : `<div style="color:#94a3b8;padding:8px 4px;">尚无记载。</div>`;
+  placePop("pop-history", window.innerWidth * 0.5 - 170, 74);
 }
 
 function diploAct(act, target, hours) {
@@ -1953,6 +1975,7 @@ function applyState(data) {
     const me = data.me;
     document.getElementById("h-country").innerHTML = `<b>${me.guohao}·${me.country}</b>（${me.title}）`;
     document.getElementById("h-day").textContent = data.day;
+    document.getElementById("h-era").textContent = (data.era && data.era.label) || "";
     document.getElementById("h-ap").textContent = me.ap;
     document.getElementById("h-cap").textContent = me.capital;
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
@@ -2098,7 +2121,7 @@ const TUT_STEPS = [
   { key: "minimap", next: true, anchorEl: "minimap-box", showMinimap: true,
     text: "右下角是<b>小地图</b>：黑色是战争迷雾——你的城池/行军/桥梁会点亮周围，探索永久保留；敌情只在视野内显示。点小地图可跳转视角。<br><b>注意</b>：真实对局里离线玩家不可被攻击，也不用担心睡觉时家被偷。" },
   { key: "done", next: true,
-    text: "教程完成！要点：延迟行军可被反制——劫粮乱军 + 及时迁都。现在销毁临时地图，进入真实沙盘吧。" },
+    text: "教程完成！补充：<b>朝代制</b>——只剩一国时天下进入【X朝】，后来者都是反叛王；灭朝代首都可开新朝或重回多国时期，所有变迁记在【📜 史书】。现在销毁临时地图，进入真实沙盘吧。" },
 ];
 
 function tutFindSpot(test, a0, rMin, rMax) {
