@@ -1647,22 +1647,24 @@ def action_sell_ore(country):
     push_event(f"💰 {p['guohao']}·{country} 售出矿石（{brief}），得 {total:.1f} 铜板。", "ALL")
 
 
-def action_exchange_ore(country, direction):
+def action_exchange_ore(country, direction, n=1):
     """矿料兑换：2铜⇄1银，10银⇄1金。免费即时。"""
     p = players[country]
     spec = ORE_EXCHANGE.get(direction)
-    if not spec or p.get("eliminated"):
+    n = max(0, int(n or 0))
+    if not spec or p.get("eliminated") or not n:
         return
     (fk, fn), (tk, tn) = spec
     ore = p.setdefault("ore", {})
-    if ore.get(fk, 0) < fn:
-        push_event(f"❌ {ORE_NAMES[fk]}不足，无法兑换。", country)
+    cost, got = fn * n, tn * n
+    if ore.get(fk, 0) < cost:
+        push_event(f"❌ {ORE_NAMES[fk]}不足，兑 {tn * n} 需 {cost}。", country)
         return
-    ore[fk] -= fn
+    ore[fk] -= cost
     if ore[fk] <= 0:
         ore.pop(fk, None)
-    ore[tk] = ore.get(tk, 0) + tn
-    push_event(f"⚖️ {country} 兑换：{ORE_NAMES[fk]}×{fn} → {ORE_NAMES[tk]}×{tn}。", country)
+    ore[tk] = ore.get(tk, 0) + got
+    push_event(f"⚖️ {country} 兑换：{ORE_NAMES[fk]}×{cost} → {ORE_NAMES[tk]}×{got}。", country)
 
 
 def action_destroy_bridge(country, bridge_id):

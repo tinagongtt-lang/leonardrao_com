@@ -332,7 +332,10 @@ def sandbox_api_action(request):
         elif act == 'sell_ore':
             sandbox.action_sell_ore(c)
         elif act == 'exchange_ore':
-            sandbox.action_exchange_ore(c, body.get('dir', ''))
+            try:
+                sandbox.action_exchange_ore(c, body.get('dir', ''), int(body.get('n', 1) or 0))
+            except (TypeError, ValueError):
+                pass
         elif act == 'abdicate':
             sandbox.action_abdicate(c, str(body.get('heir', '')))
         elif act == 'gift':

@@ -251,12 +251,21 @@
   <div id="pop-ore" class="canvas-pop">
     <div class="pop-title">⛏ 矿仓</div>
     <div id="ore-rows" style="font-size:12px;min-width:200px;"></div>
-    <div style="font-size:11px;color:#94a3b8;margin-top:6px;">兑换：2铜⇄1银 · 10银⇄1金</div>
+    <div style="font-size:11px;color:#94a3b8;margin-top:6px;">兑换钱币：</div>
+    <div class="pop-row" style="margin-top:2px;align-items:center;gap:4px;">
+      <select id="ex-dir" onchange="exCalc()" style="font-size:12px;padding:2px;background:#1e293b;color:#e2e8f0;border:1px solid #475569;border-radius:4px;">
+        <option value="cu2ag">2铜板 → 1银板</option>
+        <option value="ag2cu">1银板 → 2铜板</option>
+        <option value="ag2au">10银板 → 1金板</option>
+        <option value="au2ag">1金板 → 10银板</option>
+      </select>
+    </div>
+    <div class="pop-row" style="margin-top:2px;align-items:center;gap:4px;">
+      <input type="number" id="ex-out" min="1" placeholder="想得到" style="width:70px;" oninput="exCalc()">
+      <span id="ex-need" style="font-size:12px;color:#94a3b8;">需付出 —</span>
+    </div>
     <div class="pop-row" style="margin-top:2px;">
-      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'cu2ag'}); setTimeout(openOrePop, 400);">2铜→1银</button>
-      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'ag2cu'}); setTimeout(openOrePop, 400);">1银→2铜</button>
-      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'ag2au'}); setTimeout(openOrePop, 400);">10银→1金</button>
-      <button type="button" class="gray" onclick="sendAction('exchange_ore', {dir:'au2ag'}); setTimeout(openOrePop, 400);">1金→10银</button>
+      <button type="button" class="green" onclick="confirmExchange()">兑换</button>
     </div>
     <div class="pop-row" style="margin-top:6px;">
       <button type="button" class="green" onclick="sendAction('sell_ore', {}); hidePops();">出售石头+钻石</button>
@@ -762,6 +771,27 @@ function openOrePop() {
     <div style="display:flex;justify-content:space-between;color:#94a3b8;">
       <span>可卖(石头+钻石)</span><span>${sellable.toFixed(1)} 铜板</span></div>`;
   placePop("pop-ore", window.innerWidth * 0.5 - 110, 74);
+}
+
+const EX_SPEC = {
+  cu2ag: { from: "铜板", to: "银板", fn: 2, tn: 1 },
+  ag2cu: { from: "银板", to: "铜板", fn: 1, tn: 2 },
+  ag2au: { from: "银板", to: "金板", fn: 10, tn: 1 },
+  au2ag: { from: "金板", to: "银板", fn: 1, tn: 10 },
+};
+
+function exCalc() {
+  const sp = EX_SPEC[document.getElementById("ex-dir").value];
+  const n = parseInt(document.getElementById("ex-out").value || "0", 10) || 0;
+  document.getElementById("ex-need").textContent = n > 0 ? `需付出 ${sp.fn * n} ${sp.from}` : "需付出 —";
+}
+
+function confirmExchange() {
+  const dir = document.getElementById("ex-dir").value;
+  const n = parseInt(document.getElementById("ex-out").value || "0", 10) || 0;
+  if (n <= 0) { alert("请输入想要的数量"); return; }
+  sendAction("exchange_ore", { dir, n });
+  setTimeout(openOrePop, 400);
 }
 
 function confirmAttack() {
@@ -2134,7 +2164,7 @@ const TUT_STEPS = [
   { key: "waitmine", auto: "mineDone",
     text: "矿工采矿中：石头 80% / 铜 15% / 银 3% / 金 2% / 钻石 0.01%……教程加速了，等他们回来。" },
   { key: "sellore", hl: "btn-ore", on: "sell_ore",
-    text: "⑩ 点【矿仓】：铜/银/金板本身就是<b>钱币</b>（顶栏直接显示），不用卖；石头和钻石点【出售石头+钻石】换铜板。还能<b>兑换</b>：2 铜⇄1 银、10 银⇄1 金。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
+    text: "⑩ 点【矿仓】：铜/银/金板本身就是<b>钱币</b>（顶栏直接显示），不用卖；石头和钻石点【出售石头+钻石】换铜板。<b>兑换</b>：选方向 → 输入想得到的数量，自动算出要付出多少（2 铜=1 银、10 银=1 金）。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
   { key: "siege", next: true, spawn: "demoSiege",
     text: "⑪ <b>围城战</b>：攻打<b>都城</b>不会一战定胜负——会变成 75 秒<b>围攻</b>（看演城外那圈脉动红圈+金色倒计时弧）。守方能【突围】削围攻、屯兵买粮实时增援、或迁都跑路（迁走围攻就扑空）；围攻部队也能被<b>劫粮</b>。别国军队此时抵达：帮攻还是帮守，取决于它和守方的外交关系。" },
   { key: "diplo", next: true, hl: "btn-diplo",
@@ -2461,14 +2491,16 @@ function tutAction(act, params) {
   } else if (act === "exchange_ore") {
     const ex = { cu2ag: [["copper", 2], ["silver", 1]], ag2cu: [["silver", 1], ["copper", 2]],
                  ag2au: [["silver", 10], ["gold", 1]], au2ag: [["gold", 1], ["silver", 10]] }[params.dir];
-    if (!ex) { applyState(S); return; }
-    const names = { stone: "石头", copper: "铜", silver: "银", gold: "金", diamond: "钻石" };
+    const exN = Math.max(0, parseInt(params.n || 0, 10));
+    if (!ex || !exN) { applyState(S); return; }
+    const names = { stone: "石头", copper: "铜板", silver: "银板", gold: "金板", diamond: "钻石" };
     const ore = S.me.ore || {};
-    if ((ore[ex[0][0]] || 0) < ex[0][1]) { log(`❌ ${names[ex[0][0]]}不足，无法兑换。`); applyState(S); return; }
-    ore[ex[0][0]] -= ex[0][1];
+    const cost = ex[0][1] * exN, got = ex[1][1] * exN;
+    if ((ore[ex[0][0]] || 0) < cost) { log(`❌ ${names[ex[0][0]]}不足，兑 ${got} 需 ${cost}。`); applyState(S); return; }
+    ore[ex[0][0]] -= cost;
     if (!ore[ex[0][0]]) delete ore[ex[0][0]];
-    ore[ex[1][0]] = (ore[ex[1][0]] || 0) + ex[1][1];
-    log(`⚖️ 兑换：${names[ex[0][0]]}×${ex[0][1]} → ${names[ex[1][0]]}×${ex[1][1]}。`);
+    ore[ex[1][0]] = (ore[ex[1][0]] || 0) + got;
+    log(`⚖️ 兑换：${names[ex[0][0]]}×${cost} → ${names[ex[1][0]]}×${got}。`);
   } else if (act === "next_day") {
     S.day += 1; S.me.ap = 10;
     log(`📢 进入第 ${S.day} 天。`);
