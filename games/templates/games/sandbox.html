@@ -1962,20 +1962,22 @@ function applyState(data) {
     exploredSet = null;
   }
   const regOverlay = document.getElementById("reg-overlay");
+  // 天数与纪元状态对所有人（含旁观）显示
+  document.getElementById("h-day").textContent = data.day;
+  document.getElementById("h-era").textContent = (data.era && data.era.label) || "";
   const dead = data.registered && data.me && data.me.eliminated;
   if (!data.registered || dead) {
     regOverlay.querySelector("h3").textContent = dead ? "国破山河在" : "建国入场";
+    const eraNow = (data.era && data.era.label) ? `　·　当前纪元：${data.era.label}` : "";
     regOverlay.querySelector(".reg-sub").textContent = dead
       ? `【${data.me.guohao}·${data.me.country}】已被攻灭——收拾残部，可重新建国入场`
-      : "填写国号与称号，进入诸侯纷争的 2.5D 沙盘世界";
+      : `填写国号与称号，进入诸侯纷争的 2.5D 沙盘世界${eraNow}`;
     regOverlay.querySelector("button").textContent = dead ? "重新建国" : "进入 2.5D 沙盘";
     regOverlay.style.display = "flex";
   } else {
     regOverlay.style.display = "none";
     const me = data.me;
     document.getElementById("h-country").innerHTML = `<b>${me.guohao}·${me.country}</b>（${me.title}）`;
-    document.getElementById("h-day").textContent = data.day;
-    document.getElementById("h-era").textContent = (data.era && data.era.label) || "";
     document.getElementById("h-ap").textContent = me.ap;
     document.getElementById("h-cap").textContent = me.capital;
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
