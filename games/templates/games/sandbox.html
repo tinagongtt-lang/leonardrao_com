@@ -1623,9 +1623,9 @@ function tickClock() {
   const el = document.getElementById("h-clock");
   if (el) el.textContent = `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
 }
+setInterval(tickClock, 1000);   // 本地每秒走钟，基准随 state 推送校准
 
 function render25D() {
-  tickClock();
   const cvs = document.getElementById("map25d");
   if (!cvs) return;
   const dpr = window.devicePixelRatio || 1;
