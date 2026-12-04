@@ -174,7 +174,9 @@ def drop_channel(tok, ch):
 
 
 def is_online(country):
-    """有活跃连接，或断线未超宽限期 → 视为在线。"""
+    """有活跃连接，或断线未超宽限期 → 视为在线。已禅让国恒为离线。"""
+    if players.get(country, {}).get("abdicated"):
+        return False
     if any(tokens.get(t) == country for t, chs in online_channels.items() if chs):
         return True
     return _now() - last_seen.get(country, 0) < OFFLINE_GRACE
@@ -1201,6 +1203,10 @@ def register(name, guohao, country, title, old_tok=None):
             p2["name"] = name
             p2["abdicated"] = False
             p2["heir"] = None
+            # 新君继位：清掉旧主/其他残余 token，防止旧 token 控制已易主的国
+            for t in [t for t, cn in tokens.items() if cn == c2]:
+                online_channels.pop(t, None)
+                del tokens[t]
             tok = secrets.token_hex(16)
             tokens[tok] = c2
             entry = {"day": day, "kind": "succeed", "country": c2,
@@ -1255,6 +1261,9 @@ def action_abdicate(country, heir):
     """禅让退位：指定继承人名后交出国家控制权，国家转为离线（受离线保护）。
     之后以该名字注册的人将自动继承此国（国号/国名不可改）。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1360,6 +1369,9 @@ def action_set_capital(country, target_cap):
 def action_upgrade_city(country, target_city):
     """升级城池：县城→郡城→王城，耗银+行动点，延时完工。被占领的城保留等级。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1404,6 +1416,9 @@ def _route_note(route):
 
 def action_scout(country, target_c):
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1428,6 +1443,9 @@ def action_scout(country, target_c):
 
 def action_buy_liang(country, amount):
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1449,6 +1467,9 @@ def action_buy_liang(country, amount):
 
 def action_buy_bing(country, amount):
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1472,6 +1493,9 @@ def action_buy_bing(country, amount):
 def action_upgrade_weapon(country):
     """升级武器：全军换下一级装备，耗 兵力×0.01 铜板。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1496,6 +1520,9 @@ def action_upgrade_weapon(country):
 def action_build_bridge(country, x, z):
     """提前在河流/湖泊上选点造桥。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1549,6 +1576,9 @@ def action_build_bridge(country, x, z):
 
 def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True):
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1627,6 +1657,9 @@ RAID_GOLD = 10  # 劫粮耗银
 def action_raid_convoy(country, task_id):
     """劫敌方行军粮道：粮草飞速损耗，40-60% 士兵哗变反叛。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1676,6 +1709,9 @@ def action_raid_convoy(country, task_id):
 def action_breakout(country, send_bing, send_liang):
     """守方突围：耗兵+粮直接削减围攻强度，削光则解围。耗 1 行动点。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1710,6 +1746,9 @@ def _flat_nodes():
 def action_send_miners(country, x, z, miners):
     """派矿工去指定地点采矿：行军抵达后驻扎采 90 秒，然后自动回城结矿。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1752,6 +1791,9 @@ def action_send_miners(country, x, z, miners):
 def action_recall_mine(country, mine_id):
     """撤回己方矿队：带上已采的矿即刻返程。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1769,6 +1811,9 @@ def action_recall_mine(country, mine_id):
 def action_raid_mine(country, mine_id):
     """掠夺他国矿队：抢走全部存矿，矿工逃散回家。耗 1 行动点 + 10 两。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1814,6 +1859,9 @@ def action_raid_mine(country, mine_id):
 def action_sell_ore(country):
     """矿仓全部出售换银两。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1836,6 +1884,9 @@ def action_sell_ore(country):
 def action_exchange_ore(country, direction, n=1):
     """矿料兑换：2铜⇄1银，10银⇄1金。免费即时。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1859,6 +1910,9 @@ def action_exchange_ore(country, direction, n=1):
 def action_destroy_bridge(country, bridge_id):
     """拆除自己国家的桥。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1880,6 +1934,9 @@ def action_destroy_bridge(country, bridge_id):
 def action_ally_offer(country, target):
     """发出结盟请求；若对方已向我方发过请求则直接结成同盟。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1930,6 +1987,9 @@ def action_ally_refuse(country, target):
 def action_ally_break(country, target):
     target = (target or "").strip()
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1944,6 +2004,9 @@ def action_ally_break(country, target):
 def action_truce_offer(country, target, hours=12):
     """停战协议：双方互不攻击，持续 hours 小时（默认 12）。对方也提议即生效。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
@@ -1998,6 +2061,9 @@ GIFT_KEYS = ["copper", "silver", "gold", "stone", "diamond"]
 def action_gift(country, target, bing=0, liang=0, ore=None):
     """同盟互送：兵、粮、铜/银/金板、矿仓矿物。免费即时到账。"""
     p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
     if not p.get("capital") or p["capital"] == "未定都":
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return

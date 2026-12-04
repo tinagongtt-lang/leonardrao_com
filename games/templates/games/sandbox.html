@@ -335,6 +335,15 @@
     </div>
   </div>
 
+  <div id="pop-offer" class="canvas-pop">
+    <div id="pop-offer-title" class="pop-title">🕊️ 外交请求</div>
+    <div id="pop-offer-text" style="font-size:12px;min-width:240px;padding:4px 0;"></div>
+    <div class="pop-row">
+      <button type="button" class="green" id="offer-accept">✅ 接受</button>
+      <button type="button" class="gray" id="offer-refuse">❌ 拒绝</button>
+    </div>
+  </div>
+
   <div id="pop-history" class="canvas-pop">
     <div class="pop-title">📜 史书</div>
     <div id="history-rows" style="max-height:360px;overflow-y:auto;font-size:12px;min-width:320px;"></div>
@@ -389,7 +398,7 @@
   </div>
 </div>
 
-<div id="reg-overlay" class="reg-overlay">
+<div id="reg-overlay" class="reg-overlay" style="display:none">
   <div class="reg-box">
     <h3>建国入场</h3>
     <div class="reg-sub">填写国号与称号，进入诸侯纷争的 2.5D 沙盘世界</div>
@@ -444,7 +453,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-abdicate", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
+  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-offer", "pop-abdicate", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -632,6 +641,43 @@ function openHistory() {
       }).join("")
     : `<div style="color:#94a3b8;padding:8px 4px;">尚无记载。</div>`;
   placePop("pop-history", window.innerWidth * 0.5 - 170, 74);
+}
+
+const seenOffers = new Set();
+let firstStateArrived = false;
+const offerQueue = [];
+
+function showOfferPop(o) {
+  const names = (state && state.enemies) || [];
+  const en = names.find(e => e.country === o.from);
+  const who = en ? `${en.guohao}·${o.from}` : o.from;
+  document.getElementById("pop-offer-text").textContent =
+    o.kind === "ally" ? `${who} 提议与你结盟（互不攻击+视野共享+可驰援）`
+                      : `${who} 提议停战 ${o.hours} 小时`;
+  document.getElementById("offer-accept").onclick = () => { diploAct(o.kind === "ally" ? "ally_accept" : "truce_accept", o.from); offerDone(); };
+  document.getElementById("offer-refuse").onclick = () => { diploAct(o.kind === "ally" ? "ally_refuse" : "truce_refuse", o.from); offerDone(); };
+  placePop("pop-offer", window.innerWidth * 0.5 - 140, 74);
+}
+
+function offerDone() {
+  document.getElementById("pop-offer").style.display = "none";
+  const next = offerQueue.shift();
+  if (next) setTimeout(() => showOfferPop(next), 300);
+}
+
+// 检测 incoming 结盟/停战请求：游玩中收到立即弹；刚上线（首个 state）等 3 秒再弹
+function checkOffers(data) {
+  const dip = data.diplomacy || {};
+  const incoming = [
+    ...(dip.allyIn || []).map(c => ({ kind: "ally", from: c })),
+    ...(dip.truceIn || []).map(o => ({ kind: "truce", from: o.from, hours: o.hours })),
+  ];
+  const fresh = incoming.filter(o => !seenOffers.has(o.kind + ":" + o.from));
+  incoming.forEach(o => seenOffers.add(o.kind + ":" + o.from));
+  if (!fresh.length) return;
+  offerQueue.push(...fresh);
+  const kick = () => { const o = offerQueue.shift(); if (o) showOfferPop(o); };
+  if (firstStateArrived) kick(); else setTimeout(kick, 3000);
 }
 
 function diploAct(act, target, hours) {
@@ -2140,6 +2186,7 @@ function applyState(data) {
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
     document.getElementById("h-weapon").textContent =
       ({ 1: "铁剑", 2: "钢剑", 3: "火枪", 4: "小炮", 5: "大炮", 6: "宝刀" })[me.weapon || 1] || "铁剑";
+    checkOffers(data);
     document.getElementById("h-liang").textContent = Number(me.liang).toLocaleString();
     const ore = me.ore || {};
     document.getElementById("h-copper").textContent = ore.copper || 0;
@@ -2162,6 +2209,7 @@ function applyState(data) {
     }
   }
 
+  firstStateArrived = true;
   const toast = document.getElementById("toast-strip");
   const lines = [...(data.logs || [])].reverse().slice(0, 4);
   toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
