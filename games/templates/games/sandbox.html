@@ -1712,7 +1712,7 @@ function toggleFullscreen() {
   }
 }
 document.addEventListener("fullscreenchange", () => {
-  document.getElementById("btn-fullscreen").textContent = document.fullscreenElement ? "✕" : "⛶";
+  document.getElementById("btn-fullscreen").textContent = document.fullscreenElement ? "🗗" : "⛶";
   setTimeout(() => { if (typeof fitCanvas === "function") fitCanvas(); render25D(); }, 60);
 });
 
