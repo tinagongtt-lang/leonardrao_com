@@ -1085,6 +1085,20 @@ def alloc_city_pos(country, city_name, x=None, z=None):
 
 def register(name, guohao, country, title, old_tok=None):
     """Returns (ok, token)."""
+    # 传位继位：有已禅让的国家指定该君主名为继承人 → 直接继承该国（国号/国名保持传位者的，不可改）
+    for c2, p2 in players.items():
+        if p2.get("abdicated") and p2.get("heir") == name and not p2.get("eliminated"):
+            p2["name"] = name
+            p2["abdicated"] = False
+            p2["heir"] = None
+            tok = secrets.token_hex(16)
+            tokens[tok] = c2
+            entry = {"day": day, "kind": "succeed", "country": c2,
+                     "text": f"👑 {name} 受禅继位，承【{p2['guohao']}·{c2}】大统。"}
+            era_history.append(entry)
+            del era_history[:-200]
+            push_event(f"👑 {name} 受禅继位，承【{p2['guohao']}·{c2}】大统！", "ALL")
+            return True, tok
     if not all([name, guohao, country, title]):
         return False, ""
     if any(len(s) > MAX_FIELD_LEN for s in (name, guohao, country, title)):
@@ -1124,6 +1138,28 @@ def register(name, guohao, country, title, old_tok=None):
         push_event(f"⚔️ {name} 起兵反叛【{era['dynasty_guohao']}朝】！", "ALL")
     update_era()
     return True, tok
+
+
+def action_abdicate(country, heir):
+    """禅让退位：指定继承人名后交出国家控制权，国家转为离线（受离线保护）。
+    之后以该名字注册的人将自动继承此国（国号/国名不可改）。"""
+    p = players[country]
+    heir = (heir or "").strip()
+    if p.get("eliminated") or not heir or len(heir) > MAX_FIELD_LEN:
+        push_event("❌ 请填写有效的继承人名。", country)
+        return
+    p["heir"] = heir
+    p["abdicated"] = True
+    # 视为下线：作废所有 token、移除活跃连接与在线记录
+    for t in [t for t, cn in tokens.items() if cn == country]:
+        online_channels.pop(t, None)
+        del tokens[t]
+    last_seen.pop(country, None)
+    entry = {"day": day, "kind": "abdicate", "country": country,
+             "text": f"🕊 {p['title']}·{p['name']} 禅让【{p['guohao']}·{country}】大位，待【{heir}】继位。"}
+    era_history.append(entry)
+    del era_history[:-200]
+    push_event(f"🕊 {p['guohao']}·{country} 君主禅让，待 {heir} 继位。", "ALL")
 
 
 def action_build_city(country, city_name, x=None, z=None):

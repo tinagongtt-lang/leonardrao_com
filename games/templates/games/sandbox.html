@@ -98,6 +98,7 @@
       <span class="hud-stat">第 <b id="h-day">1</b> 天</span>
       <span class="hud-stat" title="当前纪元"><b id="h-era"></b></span>
       <button id="btn-history" type="button" class="gray" onclick="openHistory()">📜 史书</button>
+      <button id="btn-abdicate" type="button" class="gray" onclick="placePop('pop-abdicate', window.innerWidth*0.5-140, 74)">🕊 退位</button>
       <span class="hud-stat">行动 <b id="h-ap">20</b></span>
       <span class="hud-stat">都城 <b id="h-cap">无</b></span>
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
@@ -272,6 +273,16 @@
     </div>
   </div>
 
+  <div id="pop-abdicate" class="canvas-pop">
+    <div class="pop-title">🕊 禅让退位</div>
+    <div style="font-size:11px;color:#94a3b8;padding:2px 0;">指定继承人名——此后该国转为离线，<br>以此名注册的人将自动继位（国号国名不可改）。</div>
+    <div class="pop-row"><input type="text" id="abd-name" maxlength="20" placeholder="继承人君主名"></div>
+    <div class="pop-row">
+      <button type="button" class="red" onclick="confirmAbdicate()">确认退位</button>
+      <button type="button" class="gray" onclick="hidePops()">取消</button>
+    </div>
+  </div>
+
   <div id="pop-history" class="canvas-pop">
     <div class="pop-title">📜 史书</div>
     <div id="history-rows" style="max-height:360px;overflow-y:auto;font-size:12px;min-width:320px;"></div>
@@ -379,7 +390,7 @@ let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
 function hidePops() {
-  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
+  ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-abdicate", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
@@ -687,6 +698,14 @@ function showBreakoutPop() {
   if (own) { el.style.left = own.style.left; el.style.top = own.style.top; }
   hidePops();
   el.style.display = "block";
+}
+
+function confirmAbdicate() {
+  const heir = document.getElementById("abd-name").value.trim();
+  if (!heir) { alert("请填写继承人名"); return; }
+  if (!confirm(`确定禅让给【${heir}】？退位后你将失去控制权，国家转为离线。`)) return;
+  hidePops();
+  sendAction("abdicate", { heir });
 }
 
 function confirmBreakout() {
