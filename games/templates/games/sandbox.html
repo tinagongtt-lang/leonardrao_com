@@ -67,6 +67,7 @@
   .toast-strip { position: fixed; bottom: 12px; left: 12px; max-width: 540px; background: linear-gradient(160deg, rgba(30, 41, 59, 0.82), rgba(15, 23, 42, 0.78)); border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 12px; padding: 8px 14px; font-size: 12px; color: #cbd5e1; z-index: 10; pointer-events: none; max-height: 92px; overflow: hidden; backdrop-filter: blur(8px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35); }
   .toast-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.6; }
   .toast-line:first-child { color: #e2e8f0; }
+  .toast-line.imp { color: #f87171 !important; font-weight: 600; }
 
   /* 建国入场卡片 */
   .reg-overlay { position: fixed; inset: 0; background: radial-gradient(ellipse at center, rgba(30, 41, 59, 0.88), rgba(2, 6, 23, 0.94)); display: flex; align-items: center; justify-content: center; z-index: 40; backdrop-filter: blur(4px); }
@@ -1700,6 +1701,10 @@ function drawTerrain(ctx, w, h) {
   ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / dpr, terrainCvs.height / dpr);
 }
 
+function impLog(t) {
+  return /反叛|灭国|围攻|被围|破城|开朝|灭朝|禅让|继位|蝗灾|丰年|流民|矿脉|商队|山匪|礼物|缴获/.test(t || "");
+}
+
 function toggleMenu(ev) {
   if (ev) ev.stopPropagation();
   document.getElementById("action-menu").classList.toggle("open");
@@ -2225,7 +2230,7 @@ function applyState(data) {
   firstStateArrived = true;
   const toast = document.getElementById("toast-strip");
   const lines = [...(data.logs || [])].reverse().slice(0, 4);
-  toast.innerHTML = lines.map(l => `<div class="toast-line">${l.text}</div>`).join("");
+  toast.innerHTML = lines.map(l => `<div class="toast-line${impLog(l.text) ? " imp" : ""}">${l.text}</div>`).join("");
   render25D();
   tutPlaceBubble();
   const bp = document.getElementById("pop-board");
