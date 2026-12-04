@@ -15,6 +15,13 @@
   /* 顶部信息栏：毛玻璃面板 */
   .hud-bar { position: fixed; top: 12px; left: 12px; right: 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; pointer-events: none; z-index: 10; }
   .hud-group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; pointer-events: auto; background: linear-gradient(160deg, rgba(30, 41, 59, 0.88), rgba(15, 23, 42, 0.82)); border: 1px solid rgba(148, 163, 184, 0.28); border-radius: 14px; padding: 7px 10px; backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+  .menu-panel { display: none; position: fixed; top: 58px; right: 12px; z-index: 26; background: linear-gradient(160deg, rgba(30,41,59,0.95), rgba(15,23,42,0.92)); border: 1px solid rgba(148,163,184,0.3); border-radius: 14px; padding: 10px 12px; backdrop-filter: blur(10px); box-shadow: 0 12px 32px rgba(0,0,0,0.5); min-width: 300px; max-width: min(420px, 94vw); }
+  .menu-panel.open { display: block; }
+  .menu-sec { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed rgba(148,163,184,0.15); }
+  .menu-sec:last-child { border-bottom: none; }
+  .menu-sec-name { font-size: 11px; color: #94a3b8; width: 52px; flex-shrink: 0; }
+  .menu-sec-btns { display: flex; flex-wrap: wrap; gap: 5px; }
+  @media (max-width: 900px) { .menu-panel { top: 96px; right: 8px; } }
   .hud-stat { font-size: 13px; color: #cbd5e1; padding: 3px 9px; border-radius: 8px; background: rgba(148, 163, 184, 0.08); }
   .hud-stat b { color: #7dd3fc; font-weight: 700; }
   #h-country { background: linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(99, 102, 241, 0.16)); border: 1px solid rgba(56, 189, 248, 0.3); color: #e0f2fe; }
@@ -97,8 +104,8 @@
       <span id="h-country" class="hud-stat"><b>未建国</b></span>
       <span class="hud-stat">第 <b id="h-day">1</b> 天</span>
       <span class="hud-stat" title="当前纪元"><b id="h-era"></b></span>
-      <button id="btn-history" type="button" class="gray" onclick="openHistory()">📜 史书</button>
-      <button id="btn-abdicate" type="button" class="gray" onclick="placePop('pop-abdicate', window.innerWidth*0.5-140, 74)">🕊 退位</button>
+      <span class="hud-stat" title="游戏历法：1 天 = 10 分钟">📅 <b id="h-ymd"></b> 🕐 <b id="h-clock">00:00</b></span>
+      <button id="btn-history" type="button" class="gray" onclick="openHistory()" style="display:none"></button>
       <span class="hud-stat">行动 <b id="h-ap">20</b></span>
       <span class="hud-stat">都城 <b id="h-cap">无</b></span>
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
@@ -108,19 +115,50 @@
       <span class="hud-stat" id="h-pending" style="display:none">⏳ <b id="h-pending-txt"></b></span>
     </div>
     <div class="hud-group">
-      <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
-      <button id="btn-bridge" type="button" class="teal" onclick="toggleBridgeMode()">搭桥</button>
-      <button id="btn-mine" type="button" class="amber" onclick="toggleMineMode()">挖矿</button>
-      <button id="btn-ore" type="button" class="gray" onclick="openOrePop()">矿仓</button>
-      <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
-      <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
-      <button type="button" class="purple" onclick="openScoutPop()">探查</button>
-      <span class="hud-stat" title="游戏时钟：10 分钟 = 1 天">🕐 <b id="h-clock">00:00</b></span>
-      <button id="btn-board" type="button" class="amber" onclick="openBoard()">🏆 排行</button>
-      <button id="btn-diplo" type="button" class="amber" onclick="openDiplo()">🕊️ 外交</button>
-      <button type="button" class="gray" onclick="startTut()">教程</button>
-      <button type="button" class="red" id="btn-reset" onclick="resetAll()">重置</button>
+      <button id="btn-menu" type="button" class="gray" title="展开/收起菜单" onclick="toggleMenu(event)">☰ 菜单</button>
       <a href="{% url 'games:index' %}" class="back-link">返回</a>
+    </div>
+  </div>
+
+  <!-- 主菜单面板：分组横排 -->
+  <div id="action-menu" class="menu-panel">
+    <div class="menu-sec">
+      <div class="menu-sec-name">🏗 内政</div>
+      <div class="menu-sec-btns">
+        <button id="btn-build" type="button" class="green" onclick="toggleBuildMode()">建城</button>
+        <button id="btn-bridge" type="button" class="teal" onclick="toggleBridgeMode()">搭桥</button>
+        <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
+        <button id="btn-mine" type="button" class="amber" onclick="toggleMineMode()">挖矿</button>
+        <button id="btn-ore" type="button" class="gray" onclick="openOrePop()">矿仓</button>
+      </div>
+    </div>
+    <div class="menu-sec">
+      <div class="menu-sec-name">⚔ 军事</div>
+      <div class="menu-sec-btns">
+        <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
+        <button type="button" class="purple" onclick="openScoutPop()">探查</button>
+      </div>
+    </div>
+    <div class="menu-sec">
+      <div class="menu-sec-name">🤝 政治</div>
+      <div class="menu-sec-btns">
+        <button id="btn-diplo" type="button" class="amber" onclick="openDiplo()">🕊️ 外交</button>
+        <button type="button" class="gray" onclick="closeMenu(); placePop('pop-abdicate', window.innerWidth*0.5-140, 74)">🕊 退位</button>
+      </div>
+    </div>
+    <div class="menu-sec">
+      <div class="menu-sec-name">📊 信息</div>
+      <div class="menu-sec-btns">
+        <button id="btn-board" type="button" class="amber" onclick="openBoard()">🏆 排行</button>
+        <button type="button" class="gray" onclick="openHistory()">📜 史书</button>
+        <button type="button" class="gray" onclick="startTut()">教程</button>
+      </div>
+    </div>
+    <div class="menu-sec">
+      <div class="menu-sec-name">⚙ 系统</div>
+      <div class="menu-sec-btns">
+        <button type="button" class="red" id="btn-reset" onclick="resetAll()">重置</button>
+      </div>
     </div>
   </div>
 
@@ -1615,6 +1653,21 @@ function drawTerrain(ctx, w, h) {
   ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / dpr, terrainCvs.height / dpr);
 }
 
+function toggleMenu(ev) {
+  if (ev) ev.stopPropagation();
+  document.getElementById("action-menu").classList.toggle("open");
+}
+function closeMenu() {
+  document.getElementById("action-menu").classList.remove("open");
+}
+document.addEventListener("click", (e) => {
+  const m = document.getElementById("action-menu");
+  if (m.classList.contains("open") && !tutMode && !m.contains(e.target) && e.target.id !== "btn-menu") closeMenu();
+});
+document.getElementById("action-menu").addEventListener("click", (e) => {
+  if (e.target.tagName === "BUTTON" && !tutMode) closeMenu();
+});
+
 let clockBase = null;
 function tickClock() {
   if (!clockBase) return;
@@ -2048,7 +2101,7 @@ function handleCanvasTap(sx, sy) {
 function applyState(data) {
   state = data;
   // 版本自校准：服务端代码更新过 → 强制刷新拿新页面（防一切缓存陈旧）
-  if (data.v && data.v !== PAGE_V && !tutorial && !_vWarned) {
+  if (data.v && data.v !== PAGE_V && !tutMode && !_vWarned) {
     _vWarned = true;
     location.reload();
     return;
@@ -2063,6 +2116,8 @@ function applyState(data) {
   // 天数与纪元状态对所有人（含旁观）显示
   document.getElementById("h-day").textContent = data.day;
   document.getElementById("h-era").textContent = (data.era && data.era.label) || "";
+  const y = Math.floor((data.day - 1) / 360) + 1, m = Math.floor(((data.day - 1) % 360) / 30) + 1, dd = (data.day - 1) % 30 + 1;
+  document.getElementById("h-ymd").textContent = `${y}年${m}月${dd}日`;
   // 游戏时钟：服务端下发基准，前端本地平滑推进
   if (data.clock) {
     clockBase = { frac: data.clock.frac, secs: data.clock.secs || 600, t: performance.now() };
@@ -2248,6 +2303,7 @@ function startTut() {
   buildMode = false; bridgeMode = false; mineMode = false; pendingSpot = null;
   document.getElementById("btn-build").classList.remove("active");
   document.getElementById("btn-bridge").classList.remove("active");
+  document.getElementById("action-menu").classList.add("open");  // 教程引用的按钮都在菜单里
   // 换一张随机地图 + 假状态（不碰真实数据）
   SANDBOX_MAP_SEED = (Math.random() * 2 ** 31) | 0;
   terrainKey = "";
@@ -2677,6 +2733,7 @@ function exitTut() {
   document.getElementById("tut-panel").style.display = "none";
   document.querySelectorAll(".tut-glow").forEach(el => el.classList.remove("tut-glow"));
   hidePops();
+  closeMenu();
   buildMode = false; bridgeMode = false; mineMode = false; pendingSpot = null;
   localStorage.setItem("sandbox_tut_done", "1");
   state = null;
