@@ -1,6 +1,7 @@
 import secrets
 
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.cache import cache_control
 from django.views.decorators.http import require_POST
 
 from .chess_logic import INITIAL_FEN
@@ -225,6 +226,7 @@ def _sandbox_broadcast():
         async_to_sync(layer.group_send)('sandbox_all', {'type': 'sandbox_update'})
 
 
+@cache_control(no_cache=True)
 def sandbox_page(request):
     with sandbox.lock:
         sandbox.ensure_loaded()
