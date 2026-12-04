@@ -117,7 +117,10 @@
     </div>
     <div class="hud-group">
       <button id="btn-menu" type="button" class="gray" title="展开/收起菜单" onclick="toggleMenu(event)">☰ 菜单</button>
-      <button id="btn-fullscreen" type="button" class="gray" title="全屏/退出全屏" onclick="toggleFullscreen()" style="font-family:'Segoe UI Symbol','Noto Sans Symbols 2','Noto Sans Symbols','DejaVu Sans',sans-serif;">⛶</button>
+      <button id="btn-fullscreen" type="button" class="gray" title="全屏/退出全屏" onclick="toggleFullscreen()" style="display:inline-flex;align-items:center;justify-content:center;">
+        <svg id="fs-icon-in" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M2 6.2V2h4.2M9.8 2H14v4.2M14 9.8V14H9.8M6.2 14H2V9.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg id="fs-icon-out" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" style="display:none;"><path d="M6.2 2v4.2H2M14 6.2H9.8V2M9.8 14V9.8H14M2 9.8h4.2V14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
       <a href="{% url 'games:index' %}" class="back-link">返回</a>
     </div>
   </div>
@@ -1717,7 +1720,9 @@ function toggleFullscreen() {
   }
 }
 document.addEventListener("fullscreenchange", () => {
-  document.getElementById("btn-fullscreen").textContent = document.fullscreenElement ? "🗗" : "⛶";
+  const fs = !!document.fullscreenElement;
+  document.getElementById("fs-icon-in").style.display = fs ? "none" : "";
+  document.getElementById("fs-icon-out").style.display = fs ? "" : "none";
   setTimeout(() => { if (typeof fitCanvas === "function") fitCanvas(); render25D(); }, 60);
 });
 
