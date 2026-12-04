@@ -336,6 +336,8 @@ def sandbox_api_action(request):
                 sandbox.action_exchange_ore(c, body.get('dir', ''), int(body.get('n', 1) or 0))
             except (TypeError, ValueError):
                 pass
+        elif act == 'upgrade_weapon':
+            sandbox.action_upgrade_weapon(c)
         elif act == 'abdicate':
             sandbox.action_abdicate(c, str(body.get('heir', '')))
         elif act == 'gift':

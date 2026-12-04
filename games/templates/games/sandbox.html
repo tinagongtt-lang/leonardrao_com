@@ -102,6 +102,7 @@
       <span class="hud-stat">行动 <b id="h-ap">20</b></span>
       <span class="hud-stat">都城 <b id="h-cap">无</b></span>
       <span class="hud-stat">兵 <b id="h-bing">6,000</b></span>
+      <span class="hud-stat" title="全军武器">⚔<b id="h-weapon">铁剑</b></span>
       <span class="hud-stat" title="铜板/银板/金板 = 钱币（2铜=1银，10银=1金）">🟤<b id="h-copper">0</b> ⚪<b id="h-silverore">0</b> 🟡<b id="h-goldore">0</b></span>
       <span class="hud-stat">粮 <b id="h-liang">100,000</b></span>
       <span class="hud-stat" id="h-pending" style="display:none">⏳ <b id="h-pending-txt"></b></span>
@@ -205,6 +206,9 @@
       <input id="inp-supply-amt" type="number" min="100" value="300" placeholder="输入数量" />
       <button type="button" class="amber" onclick="confirmSupply()">确认</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
+    </div>
+    <div class="pop-row" id="supply-weapon-row" style="display:none;border-top:1px solid #334155;padding-top:6px;">
+      <button type="button" class="green" id="btn-upg-weapon" onclick="sendAction('upgrade_weapon',{});hidePops();">升级武器</button>
     </div>
   </div>
 
@@ -471,11 +475,26 @@ function openSupplyPop(kind) {
     inpEl.min = "100";
     inpEl.value = "300";
   } else {
-    titleEl.textContent = "屯兵（3铜板=1000兵）";
+    const WL = { 1: ["铁剑", 0.1], 2: ["钢剑", 0.3], 3: ["火枪", 0.7], 4: ["小炮", 0.9], 5: ["大炮", 1.1], 6: ["宝刀", 1.7] };
+    const wlv = (me && me.weapon) || 1;
+    titleEl.textContent = `屯兵（3铜板/1000兵 + 每兵${WL[wlv][1]}铜板装备${WL[wlv][0]}）`;
     inpEl.step = "1000";
     inpEl.min = "1000";
     inpEl.value = "1000";
   }
+  // 武器升级按钮（仅屯兵弹窗显示）
+  const wr = document.getElementById("supply-weapon-row");
+  const ub = document.getElementById("btn-upg-weapon");
+  if (kind === "bing") {
+    const NEXT = { 1: "钢剑", 2: "火枪", 3: "小炮", 4: "大炮", 5: "宝刀" };
+    const wlv = (me && me.weapon) || 1;
+    wr.style.display = "";
+    if (!NEXT[wlv]) { ub.disabled = true; ub.textContent = "已是宝刀Lv6"; }
+    else {
+      ub.disabled = false;
+      ub.textContent = `升${NEXT[wlv]}Lv${wlv + 1}（兵×0.01铜板）`;
+    }
+  } else wr.style.display = "none";
   placePop("pop-supply", window.innerWidth * 0.5 - 140, 74);
   inpEl.focus();
 }
@@ -2030,6 +2049,8 @@ function applyState(data) {
     document.getElementById("h-ap").textContent = me.ap;
     document.getElementById("h-cap").textContent = me.capital;
     document.getElementById("h-bing").textContent = Number(me.bing).toLocaleString();
+    document.getElementById("h-weapon").textContent =
+      ({ 1: "铁剑", 2: "钢剑", 3: "火枪", 4: "小炮", 5: "大炮", 6: "宝刀" })[me.weapon || 1] || "铁剑";
     document.getElementById("h-liang").textContent = Number(me.liang).toLocaleString();
     const ore = me.ore || {};
     document.getElementById("h-copper").textContent = ore.copper || 0;
@@ -2148,7 +2169,7 @@ const TUT_STEPS = [
   { key: "waitupg", auto: "upgraded",
     text: "城池升级中……完工后城墙四角会多出角楼。" },
   { key: "bing", hl: "btn-bing2", on: "buy_bing",
-    text: "④ 点【屯兵】，输入数量确认，补充兵力（耗铜板——铜/银/金板就是钱：2铜=1银板、10银板=1金板）。" },
+    text: "④ 点【屯兵】，输入数量确认，补充兵力（3铜板/千兵 + 每兵装备费）。弹窗下方还能<b>升级武器</b>（铁剑→钢剑→火枪→小炮→大炮→宝刀，攻击最高 ×1.7，全军换装费=兵力×0.01铜板）。" },
   { key: "bridge", hl: "btn-bridge", on: "build_bridge", hintWater: true,
     text: "⑤ 点【搭桥】→ 再点地图上的<b>河流/湖泊</b>（闪烁圈是建议位置）→ 确认造桥。" },
   { key: "attack", on: "attack",
@@ -2201,7 +2222,7 @@ function startTut() {
   tutState = {
     ok: true, registered: true, day: 1, eventSeq: 0,
     me: { country: "你", guohao: "新", title: "新手", name: "你", ap: 10, readyNext: false,
-          eliminated: false, capital: "未定都", bing: 8000, liang: 50000, ore: { copper: 600 } },
+          eliminated: false, capital: "未定都", bing: 8000, liang: 50000, ore: { copper: 600 }, weapon: 1 },
     enemies: [{ country: "演", guohao: "演示", cities: ["演城"] }],
     nodes: [{ country: "演", guohao: "演示", title: "示例王", city: "演城",
               isCapital: true, bing: 1500, color: "#ef4444", x: enemySpot.x, z: enemySpot.z }],
@@ -2411,11 +2432,18 @@ function tutAction(act, params) {
     log(`🏗️ 开始升级【${n.city}】为郡城。`);
     tutAdvance("upgrade_city");
   } else if (act === "buy_bing") {
-    const amt = params.amount | 0, cost = Math.ceil(amt / 1000) * 3;
-    if (amt <= 0 || amt % 1000 || tutMoney(S) < cost) { log(`❌ 需 1000 的倍数且钱够（${cost} 铜板）。`); applyState(S); return; }
+    const WPRICE = { 1: 0.1, 2: 0.3, 3: 0.7, 4: 0.9, 5: 1.1, 6: 1.7 };
+    const amt = params.amount | 0, cost = Math.ceil(amt / 1000) * 3 + Math.floor(amt * (WPRICE[S.me.weapon || 1]));
+    if (amt <= 0 || amt % 1000 || tutMoney(S) < cost) { log(`❌ 需 1000 的倍数且钱够（${cost} 铜板，含装备费）。`); applyState(S); return; }
     tutPay(S, cost); S.me.bing += amt; S.me.ap -= 1;
-    log(`⚔️ 募得 ${amt.toLocaleString()} 兵。`);
+    log(`⚔️ 募得 ${amt.toLocaleString()} 兵（含装备费）。`);
     tutAdvance("buy_bing");
+  } else if (act === "upgrade_weapon") {
+    const NEXT = { 1: "钢剑", 2: "火枪", 3: "小炮", 4: "大炮", 5: "宝刀" };
+    const cost = Math.floor(S.me.bing * 0.01);
+    if (!NEXT[S.me.weapon || 1] || cost <= 0 || !tutPay(S, cost)) { log("❌ 无法升级。"); applyState(S); return; }
+    S.me.weapon = (S.me.weapon || 1) + 1;
+    log(`⚔️ 全军换装【${NEXT[S.me.weapon - 1]}】！`);
   } else if (act === "buy_liang") {
     const amt = params.amount | 0, cost = Math.ceil(amt / 100) * 3;
     if (amt <= 0 || amt % 100 || tutMoney(S) < cost) { log(`❌ 需 100 的倍数且钱够。`); applyState(S); return; }

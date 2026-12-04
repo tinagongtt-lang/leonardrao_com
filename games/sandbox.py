@@ -128,6 +128,21 @@ SIEGE_ATK_BLEED = 0.003   # 围攻方每秒自损 0.3%
 SIEGE_DEF_PRESS = 0.004   # 守防每秒对围攻强度的削減系数
 BREAKOUT_POWER = 0.6      # 突围减围攻强度的折算系数
 
+# 武器等级：Lv -> (名称, 攻击力倍率, 单价铜板/兵)
+WEAPONS = {
+    1: ("铁剑", 1.00, 0.1),
+    2: ("钢剑", 1.08, 0.3),
+    3: ("火枪", 1.20, 0.7),
+    4: ("小炮", 1.40, 0.9),
+    5: ("大炮", 1.50, 1.1),
+    6: ("宝刀", 1.70, 1.7),
+}
+WEAPON_MAX = 6
+
+
+def wpn(p):
+    return WEAPONS.get(p.get("weapon", 1), WEAPONS[1])
+
 
 def touch_online(tok, ch):
     """WS 活跃：登记连接并刷新该国在线时间。"""
@@ -627,7 +642,7 @@ def _resolve_task(t):
         # 关键：是否都城按「兵到时」判定；迁都途中王都在路上，斩首无效
         cap_on_road = any(t2["kind"] == "move_capital" and t2["country"] == tc for t2 in pending)
         is_cap = target_city == tp["capital"] and not cap_on_road
-        atk_s = send_bing * (send_liang / 2.0)
+        atk_s = send_bing * (send_liang / 2.0) * wpn(p)[1]
         def_s = calc_def_score(tp, is_cap, city_levels.get(target_city, 1))
         if cap_on_road and target_city == tp["capital"]:
             push_event(f"🏃 {tc} 都城正在迁移路上，{p['guohao']}·{c} 未能直取王都！", "ALL")
@@ -1126,6 +1141,7 @@ def register(name, guohao, country, title, old_tok=None):
         "bing": 6000, "sword": 7000, "horse": 6758,
         "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
         "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {"copper": 100},
+        "weapon": 1,
         "allies": [],
     }
     tok = secrets.token_hex(16)
@@ -1338,14 +1354,36 @@ def action_buy_bing(country, amount):
     if amount <= 0 or amount % 1000 != 0 or amount > 1000000:
         push_event("❌ 屯兵需为 1000 的倍数（3 两/1000 兵）。", country)
         return
-    cost = (amount // 1000) * 3
+    wname, wmult, wprice = wpn(p)
+    cost = (amount // 1000) * 3 + int(amount * wprice)
     if money_value(p) < cost:
-        push_event(f"❌ 钱不足，需 {cost} 铜板。", country)
+        push_event(f"❌ 钱不足，需 {cost} 铜板（募军+装备{wname}）。", country)
         return
     pay_money(p, cost)
     p["bing"] += amount
     p["ap"] -= 1
-    push_event(f"⚔️ 募得 {amount:,} 兵力（耗 {cost} 铜板，现有兵 {p['bing']:,}）。", country)
+    push_event(f"⚔️ 募得 {amount:,} 兵力（耗 {cost} 铜板含{wname}装备，现有兵 {p['bing']:,}）。", country)
+
+
+def action_upgrade_weapon(country):
+    """升级武器：全军换下一级装备，耗 兵力×0.01 铜板。"""
+    p = players[country]
+    lv = p.get("weapon", 1)
+    if p.get("eliminated") or lv >= WEAPON_MAX:
+        push_event("❌ 已是最高级武器【宝刀】。", country)
+        return
+    cost = int(p["bing"] * 0.01)
+    if cost <= 0:
+        push_event("❌ 兵力为零，无军可装。", country)
+        return
+    if money_value(p) < cost:
+        push_event(f"❌ 钱不足，全军换装需 {cost} 铜板。", country)
+        return
+    pay_money(p, cost)
+    p["weapon"] = lv + 1
+    push_event(
+        f"⚔️ {p['guohao']}·{country} 全军换装【{WEAPONS[lv + 1][0]}】！"
+        f"攻击力 ×{WEAPONS[lv + 1][1]}（耗 {cost} 铜板）。", "ALL")
 
 
 def action_build_bridge(country, x, z):
@@ -1528,7 +1566,7 @@ def action_breakout(country, send_bing, send_liang):
     p["bing"] -= send_bing
     p["liang"] -= send_liang
     p["ap"] -= 1
-    s["atk"] -= send_bing * (send_liang / 2.0) * BREAKOUT_POWER
+    s["atk"] -= send_bing * (send_liang / 2.0) * BREAKOUT_POWER * wpn(p)[1]
     push_event(f"⚔️ {country} 组织突围！{send_bing:,} 将士冲击 {s['attacker']} 的包围圈。", "ALL")
     if s["atk"] <= 0:
         sieges.remove(s)
@@ -2030,6 +2068,7 @@ def build_state_payload(tok):
             "ore": p.get("ore", {}),
             "besieged": bool(next((s for s in sieges if s["target_c"] == c), None)),
             "allies": p.get("allies", []),
+            "weapon": p.get("weapon", 1),
         },
         "enemies": enemies,
         "diplomacy": {
