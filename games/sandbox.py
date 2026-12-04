@@ -1,5 +1,6 @@
 """2.5D 诸侯沙盘 — in-memory game state, ported from ~/Igh/server.py."""
 import math
+import os
 import random
 import secrets
 import threading
@@ -582,6 +583,28 @@ def reset_whole_game():
 
 
 # ===== 延迟任务 =====
+
+def _deploy_version():
+    """部署版本号：git 短 sha 或代码文件最新 mtime；发布即变，客户端据此自动刷新。"""
+    import glob as _glob
+    import subprocess as _sp
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        sha = _sp.check_output(['git', 'rev-parse', '--short', 'HEAD'],
+                               cwd=base, stderr=_sp.DEVNULL, timeout=3).decode().strip()
+        if sha:
+            return sha
+    except Exception:
+        pass
+    try:
+        return str(int(max(os.path.getmtime(f)
+                           for f in _glob.glob(os.path.join(os.path.dirname(__file__), '*.py')))))
+    except Exception:
+        return '0'
+
+
+DEPLOY_V = _deploy_version()
+
 
 def _now():
     import time
@@ -2094,7 +2117,7 @@ def build_state_payload(tok):
             "board": build_board(),
             "era": {"kind": era["kind"], "label": era_label(),
                     "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
-            "clock": _clock_payload(),
+            "clock": _clock_payload(), "v": DEPLOY_V,
             "eraHistory": era_history[-200:],
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
@@ -2153,7 +2176,7 @@ def build_state_payload(tok):
         "board": build_board(),
         "era": {"kind": era["kind"], "label": era_label(),
                 "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
-        "clock": _clock_payload(),
+        "clock": _clock_payload(), "v": DEPLOY_V,
         "eraHistory": era_history[-200:],
         "nodes": build_scene_nodes(),
         "trails": live_trails,

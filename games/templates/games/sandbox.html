@@ -371,6 +371,8 @@ const SANDBOX_API_REGISTER = "{% url 'games:sandbox_register' %}";
 const SANDBOX_API_ACTION = "{% url 'games:sandbox_action' %}";
 const SANDBOX_WS_PATH = "/ws/sandbox/";
 const SANDBOX_REAL_SEED = {{ map_seed|default:1337 }};
+const PAGE_V = "{{ deploy_v|default:'dev' }}";
+let _vWarned = false;
 let SANDBOX_MAP_SEED = SANDBOX_REAL_SEED;
 const SANDBOX_CAN_RESET = {% if user.is_superuser %}true{% else %}false{% endif %};
 </script>
@@ -2045,6 +2047,12 @@ function handleCanvasTap(sx, sy) {
 
 function applyState(data) {
   state = data;
+  // 版本自校准：服务端代码更新过 → 强制刷新拿新页面（防一切缓存陈旧）
+  if (data.v && data.v !== PAGE_V && !tutorial && !_vWarned) {
+    _vWarned = true;
+    location.reload();
+    return;
+  }
   // 战争迷雾：服务端只在变化时下发全量；字段缺失=无迷雾（旁观/教程）
   if ("explored" in data) {
     if (data.explored) exploredSet = new Set(data.explored);

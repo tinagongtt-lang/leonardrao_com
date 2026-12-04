@@ -231,7 +231,7 @@ def sandbox_page(request):
     with sandbox.lock:
         sandbox.ensure_loaded()
         seed = sandbox.map_seed
-    return render(request, 'games/sandbox.html', {'map_seed': seed})
+    return render(request, 'games/sandbox.html', {'map_seed': seed, 'deploy_v': sandbox.DEPLOY_V})
 
 
 def sandbox_api_state(request):
