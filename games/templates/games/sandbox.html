@@ -115,7 +115,7 @@
       <button type="button" class="amber" onclick="openSupplyPop('liang')">屯粮</button>
       <button id="btn-bing2" type="button" class="green" onclick="openSupplyPop('bing')">屯兵</button>
       <button type="button" class="purple" onclick="openScoutPop()">探查</button>
-      <button type="button" class="gray" onclick="sendAction('next_day', {})">结束今天</button>
+      <span class="hud-stat" title="游戏时钟：10 分钟 = 1 天">🕐 <b id="h-clock">00:00</b></span>
       <button id="btn-board" type="button" class="amber" onclick="openBoard()">🏆 排行</button>
       <button id="btn-diplo" type="button" class="amber" onclick="openDiplo()">🕊️ 外交</button>
       <button type="button" class="gray" onclick="startTut()">教程</button>
@@ -160,8 +160,8 @@
   <div id="pop-enemy" class="canvas-pop">
     <div id="pop-enemy-title" class="pop-title">攻打城池</div>
     <div class="pop-row">
-      <input id="inp-atk-bing" type="number" min="1" value="3000" placeholder="出兵数" />
-      <input id="inp-atk-liang" type="number" min="1" value="15000" placeholder="粮草数" />
+      <input id="inp-atk-bing" type="number" min="1" value="3000" placeholder="出兵数" oninput="atkPreview()" />
+      <input id="inp-atk-liang" type="number" min="1" value="15000" placeholder="粮草数" oninput="atkPreview()" />
       <button type="button" class="red" onclick="confirmAttack()">出兵攻打</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
     </div>
@@ -170,6 +170,7 @@
         <input id="chk-self-bridge" type="checkbox" /> 过河自行搭桥（不走已建桥梁）
       </label>
     </div>
+    <div id="atk-preview" class="pop-row" style="font-size:11px;color:#94a3b8;margin-top:4px;"></div>
   </div>
 
   <!-- 3.4 劫敌方行军粮道 -->
@@ -811,6 +812,15 @@ function confirmExchange() {
   if (n <= 0) { alert("请输入想要的数量"); return; }
   sendAction("exchange_ore", { dir, n });
   setTimeout(openOrePop, 400);
+}
+
+function atkPreview() {
+  const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10) || 0;
+  const sl = parseInt(document.getElementById("inp-atk-liang").value || "0", 10) || 0;
+  const WPN = { 1: 1.0, 2: 1.08, 3: 1.2, 4: 1.4, 5: 1.5, 6: 1.7 };
+  const mult = WPN[(me && me.weapon) || 1];
+  document.getElementById("atk-preview").textContent =
+    `⚔ 预估攻力 ≈ ${Math.floor(sb * sl / 2 * mult).toLocaleString()}（兵×粮/2×武器 ×${mult}）`;
 }
 
 function confirmAttack() {
@@ -1603,7 +1613,17 @@ function drawTerrain(ctx, w, h) {
   ctx.drawImage(terrainCvs, -padPx + (panX - terrainPanX), -padPx + (panY - terrainPanY), terrainCvs.width / dpr, terrainCvs.height / dpr);
 }
 
+let clockBase = null;
+function tickClock() {
+  if (!clockBase) return;
+  const frac = clockBase.frac + (performance.now() - clockBase.t) / 1000 / clockBase.secs;
+  const mins = Math.floor((frac % 1) * 1440);
+  const el = document.getElementById("h-clock");
+  if (el) el.textContent = `${String(Math.floor(mins / 60)).padStart(2, "0")}:${String(mins % 60).padStart(2, "0")}`;
+}
+
 function render25D() {
+  tickClock();
   const cvs = document.getElementById("map25d");
   if (!cvs) return;
   const dpr = window.devicePixelRatio || 1;
@@ -1983,9 +2003,11 @@ function handleCanvasTap(sx, sy) {
         pickedEnemy = d;
         const en = (state.enemies || []).find(e => e.country === d.country);
         const off = (en && en.online === false ? "（离线·不可攻击）" : "")
+          + (en && en.newbie > 0 ? `（🐣新手保护 ${en.newbie}s）` : "")
           + (en && en.allied ? "（🤝同盟）" : en && en.truced ? "（🕊停战）" : "");
         const lvName = { 2: "·郡城", 3: "·王城" }[d.lv || 1] || "";
         document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${lvName}${off}`;
+        atkPreview();
         placePop("pop-enemy", sx + 10, sy - 10);
       }
       return;
@@ -2033,6 +2055,10 @@ function applyState(data) {
   // 天数与纪元状态对所有人（含旁观）显示
   document.getElementById("h-day").textContent = data.day;
   document.getElementById("h-era").textContent = (data.era && data.era.label) || "";
+  // 游戏时钟：服务端下发基准，前端本地平滑推进
+  if (data.clock) {
+    clockBase = { frac: data.clock.frac, secs: data.clock.secs || 600, t: performance.now() };
+  }
   const dead = data.registered && data.me && data.me.eliminated;
   if (!data.registered || dead) {
     regOverlay.querySelector("h3").textContent = dead ? "国破山河在" : "建国入场";
@@ -2157,7 +2183,7 @@ let tutMode = false, tutState = null, tutStep = 0, tutHint = null, tutTimer = nu
 
 const TUT_STEPS = [
   { key: "welcome", next: true,
-    text: "欢迎来到诸侯沙盘！这是一张随机生成的<b>临时教程地图</b>（不占存档，退出即销毁）。跟着指引点一遍就会玩了。" },
+    text: "欢迎来到诸侯沙盘！这是一张随机生成的<b>临时教程地图</b>（不占存档，退出即销毁）。顶栏的 🕐 是游戏时钟：<b>现实 10 分钟 = 1 天</b>，每到午夜行动点回满、各城按地形产粮（平原丰产、山地贫瘠）。跟着指引点一遍就会玩了。" },
   { key: "build", hl: "btn-build", on: "build_city",
     text: "① 点顶部【建城】→ 再点地图上的<b>空地</b> → 输入城名 → 确认建城。" },
   { key: "waitbuild", auto: "built",

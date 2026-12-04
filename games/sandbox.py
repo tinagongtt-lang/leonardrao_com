@@ -139,6 +139,12 @@ WEAPONS = {
 }
 WEAPON_MAX = 6
 
+# 细节玩法
+NEWBIE_SECS = 600         # 新手保护期：建国 10 分钟不可被攻击/劫掠
+CITY_INCOME_BASE = 600    # 每日每城基础产粮，按地形与城级缩放
+GAME_DAY_SECS = 600.0     # 1 游戏天 = 现实 10 分钟（1 游戏时 = 25 秒），连续走钟
+day0 = 0.0                # 纪元起点时间戳（持久化）；day = (now-day0)/GAME_DAY_SECS + 1
+
 
 def wpn(p):
     return WEAPONS.get(p.get("weapon", 1), WEAPONS[1])
@@ -171,6 +177,12 @@ def is_online(country):
     if any(tokens.get(t) == country for t, chs in online_channels.items() if chs):
         return True
     return _now() - last_seen.get(country, 0) < OFFLINE_GRACE
+
+
+def newbie_left(c):
+    """新手保护剩余秒数（>0 则不可被攻击/劫掠）。"""
+    cr = players.get(c, {}).get("created", 0)
+    return max(0, int(NEWBIE_SECS - (_now() - cr)))
 
 
 def allied(a, b):
@@ -440,7 +452,7 @@ def analyze_route(fx, fz, tx, tz, use_bridges=True, builder=None):
 
 def ensure_loaded():
     """首次访问时从 PostgreSQL 恢复世界状态；无存档则生成新地图种子。"""
-    global _loaded, map_seed, event_seq, day
+    global _loaded, map_seed, event_seq, day, day0
     if _loaded:
         return
     _loaded = True
@@ -465,6 +477,7 @@ def ensure_loaded():
         truces.extend(d.get('truces', []))
         era.update(d.get('era', {}))
         era_history.extend(d.get('era_history', []))
+        day0 = d.get('day0') or (_now() - (d.get('day', 1) - 1) * GAME_DAY_SECS)
         event_seq = d.get('event_seq', 0)
         day = d.get('day', 1)
         map_seed = d.get('map_seed')
@@ -496,6 +509,7 @@ def save_state():
             'truces': truces,
             'era': era,
             'era_history': era_history[-200:],
+            'day0': day0,
             'event_seq': event_seq,
             'day': day,
             'map_seed': map_seed,
@@ -546,7 +560,7 @@ def push_march_trail(from_c, from_city, from_pos, to_c, to_city, to_pos, color, 
 
 def reset_whole_game():
     global players, tokens, event_logs, march_trails, pending, bridges, city_levels, mines, sieges
-    global ally_offers, truce_offers, truces, era, era_history, event_seq, day
+    global ally_offers, truce_offers, truces, era, era_history, event_seq, day, day0
     players = {}
     tokens = {}
     event_logs = []
@@ -563,6 +577,7 @@ def reset_whole_game():
     era_history = []
     event_seq = 0
     day = 1
+    day0 = _now()
     push_event("🔄 整局已重置，请重新建国。", "ALL")
 
 
@@ -947,7 +962,7 @@ def _start_ticker():
             time.sleep(0.5)
             with lock:
                 n = (process_pending() + update_exploration(_now()) + update_mines(_now())
-                     + update_sieges(_now()) + update_offline_ready(_now()))
+                     + update_sieges(_now()) + check_next_day(_now()))
                 update_era()
             if n:
                 save_state()
@@ -971,34 +986,85 @@ def calc_def_score(tp, is_capital, level=1):
     return tp["bing"] * (supply_liang / 2.0) * city_factor
 
 
-def update_offline_ready(now):
-    """离线国家自动视为已结束今天：超过宽限期不在线 → ready_next=True。
-    这样第二天进度不会被掉线玩家长期卡住。返回变化数。"""
-    changed = 0
-    for c, p in players.items():
-        if p.get("eliminated") or p["ready_next"]:
-            continue
-        if any(tokens.get(t) == c for t, chs in online_channels.items() if chs):
-            continue
-        if now - last_seen.get(c, 0) < OFFLINE_GRACE:
-            continue
-        p["ready_next"] = True
-        changed += 1
-    check_next_day()
-    return changed
+def _city_income(city, pos, lv):
+    """每城每日产粮：平原丰产、水边次之、山地贫瘠；城级加成。"""
+    e = _elev_at(pos["x"], pos["z"], set())
+    if e >= MOUNTAIN_ELEV:
+        f = 0.4
+    elif e < WATER_ELEV:
+        f = 0.5
+    elif e < 8:
+        f = 0.7
+    else:
+        f = 1.0
+    return int(CITY_INCOME_BASE * LEVEL_MULT.get(lv, 1.0) * f)
 
 
-def check_next_day():
+def check_next_day(now=None):
+    """时钟驱动的日更：跨过游戏午夜 → 行动点回满 + 各城产粮。返回变化数。"""
     global day
+    now = _now() if now is None else now
+    nd = int((now - day0) / GAME_DAY_SECS) + 1
+    if nd <= day:
+        return 0
+    day = nd
     active_players = [p for p in players.values() if not p.get("eliminated")]
-    if not active_players:
-        return
-    if all(p["ready_next"] for p in active_players):
-        day += 1
-        for p in active_players:
-            p["ready_next"] = False
-            p["ap"] = 20
-        push_event(f"🌅 进入第 {day} 天，行动点恢复至 20。", "ALL")
+    for p in active_players:
+        p["ap"] = 20
+        income = sum(
+            _city_income(ct, pos, city_levels.get(ct, 1))
+            for ct, pos in p.get("city_positions", {}).items()
+            if ct in p.get("cities", [])
+        )
+        p["liang"] += income
+        if income > 0:
+            push_event(f"🌅 第 {day} 天：行动点回满；各城产粮 +{income:,}。", _player_country(p))
+    push_event(f"🌅 进入第 {day} 天，行动点恢复至 20。", "ALL")
+    # 天降随机事件：每日清晨 35% 概率
+    if active_players and random.random() < 0.35:
+        kind = random.choices(
+            ["harvest", "locust", "refugee", "vein", "merchant", "bandit"],
+            weights=[22, 18, 20, 20, 12, 8])[0]
+        tgt = random.choice(active_players)
+        tc = _player_country(tgt)
+        if kind == "harvest":
+            for pp in active_players:
+                pp["liang"] += 400
+            push_event("🌾 丰年！天下皆得粮 +400。", "ALL")
+        elif kind == "locust":
+            for pp in active_players:
+                pp["liang"] = max(0, pp["liang"] - 300)
+            push_event("🦗 蝗灾过境！各国粮 -300。", "ALL")
+        elif kind == "refugee":
+            tgt["bing"] += 200
+            push_event(f"🚶 流民来投，{tgt['guohao']}·{tc} 兵 +200。", "ALL")
+        elif kind == "vein":
+            tgt.setdefault("ore", {})["copper"] = tgt.get("ore", {}).get("copper", 0) + 30
+            push_event(f"⛰ 山中发现矿脉！{tgt['guohao']}·{tc} 得铜板 +30。", "ALL")
+        elif kind == "merchant":
+            tgt.setdefault("ore", {})["silver"] = tgt.get("ore", {}).get("silver", 0) + 2
+            push_event(f"🐫 丝路商队过境，{tgt['guohao']}·{tc} 得银板 +2。", "ALL")
+        else:
+            loss = int(tgt["bing"] * 0.05)
+            tgt["bing"] -= loss
+            push_event(f"🏴‍☠️ 山匪袭扰！{tgt['guohao']}·{tc} 损兵 {loss:,}。", "ALL")
+    return 1
+
+
+def _clock_payload(now=None):
+    """游戏时钟：frac=当天进度(0~1)，hhmm=24小时制当前时刻。"""
+    now = _now() if now is None else now
+    frac = ((now - day0) % GAME_DAY_SECS) / GAME_DAY_SECS
+    hh = int(frac * 24)
+    mm = int(frac * 1440) % 60
+    return {"frac": frac, "hhmm": f"{hh:02d}:{mm:02d}", "secs": GAME_DAY_SECS}
+
+
+def _player_country(p):
+    for c, q in players.items():
+        if q is p:
+            return c
+    return "ALL"
 
 
 # ===== 朝代纪元 =====
@@ -1141,7 +1207,7 @@ def register(name, guohao, country, title, old_tok=None):
         "bing": 6000, "sword": 7000, "horse": 6758,
         "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
         "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {"copper": 100},
-        "weapon": 1,
+        "weapon": 1, "created": _now(),
         "allies": [],
     }
     tok = secrets.token_hex(16)
@@ -1186,7 +1252,7 @@ def action_abdicate(country, heir):
 
 def action_build_city(country, city_name, x=None, z=None):
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法建城（请检查行动点或今日状态）。", country)
         return
     if any(t["kind"] == "build_city" and t["country"] == country for t in pending):
@@ -1231,7 +1297,7 @@ def action_build_city(country, city_name, x=None, z=None):
 def action_set_capital(country, target_cap):
     p = players[country]
     target_cap = (target_cap or "").strip()
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法定都/迁都。", country)
         return
     if target_cap not in p["cities"] or p["capital"] == target_cap:
@@ -1269,7 +1335,7 @@ def action_upgrade_city(country, target_city):
     """升级城池：县城→郡城→王城，耗银+行动点，延时完工。被占领的城保留等级。"""
     p = players[country]
     target_city = (target_city or "").strip()
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法升级城池。", country)
         return
     if target_city not in p["cities"]:
@@ -1310,7 +1376,7 @@ def _route_note(route):
 def action_scout(country, target_c):
     p = players[country]
     target_c = (target_c or "").strip()
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1 or money_value(p) < 1:
+    if p.get("eliminated") or p["ap"] < 1 or money_value(p) < 1:
         push_event("❌ 行动点或钱不足（需 1 行动点 + 1 铜板）。", country)
         return
     if target_c not in players or players[target_c].get("eliminated"):
@@ -1330,7 +1396,7 @@ def action_scout(country, target_c):
 
 def action_buy_liang(country, amount):
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法屯粮。", country)
         return
     if amount <= 0 or amount % 100 != 0 or amount > 1000000:
@@ -1348,7 +1414,7 @@ def action_buy_liang(country, amount):
 
 def action_buy_bing(country, amount):
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法屯兵。", country)
         return
     if amount <= 0 or amount % 1000 != 0 or amount > 1000000:
@@ -1389,7 +1455,7 @@ def action_upgrade_weapon(country):
 def action_build_bridge(country, x, z):
     """提前在河流/湖泊上选点造桥。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法造桥。", country)
         return
     if money_value(p) < BRIDGE_GOLD:
@@ -1441,7 +1507,7 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     p = players[country]
     target_c = (target_c or "").strip()
     target_city = (target_city or "").strip()
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法出兵。", country)
         return
     if target_c == country or target_c not in players or players[target_c].get("eliminated"):
@@ -1457,6 +1523,10 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
         push_event(f"🤝 该城正被围攻——{pact}关系下你的部队将作为援军驰援 {target_c}！", country)
     if not is_online(target_c):
         push_event(f"❌ {target_c} 不在线，无法偷袭。", country)
+        return
+    nb = newbie_left(target_c)
+    if nb > 0:
+        push_event(f"❌ {target_c} 新手保护中（还剩 {nb} 秒），不可偷袭。", country)
         return
     if target_city not in tp["cities"]:
         push_event("❌ 目标城池不存在。", country)
@@ -1478,6 +1548,7 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
 
     p["ap"] -= 1
     p["liang"] -= send_liang
+    p["created"] = 0        # 主动出击即失去新手保护
     now = _now()
     for pb_ in route["planned"]:
         pb_["reveal_at"] = now + secs * pb_.get("frac", 1.0)
@@ -1509,7 +1580,7 @@ RAID_GOLD = 10  # 劫粮耗银
 def action_raid_convoy(country, task_id):
     """劫敌方行军粮道：粮草飞速损耗，40-60% 士兵哗变反叛。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法劫粮。", country)
         return
     if money_value(p) < RAID_GOLD:
@@ -1530,6 +1601,9 @@ def action_raid_convoy(country, task_id):
         return
     if not is_online(owner):
         push_event(f"❌ {owner} 不在线，无法劫粮。", country)
+        return
+    if newbie_left(owner) > 0:
+        push_event(f"❌ {owner} 新手保护中，不可劫粮。", country)
         return
     d = t["data"] if t else sg
     liang_lost = int(d["send_liang"] * random.uniform(0.6, 0.85))
@@ -1552,7 +1626,7 @@ def action_raid_convoy(country, task_id):
 def action_breakout(country, send_bing, send_liang):
     """守方突围：耗兵+粮直接削减围攻强度，削光则解围。耗 1 行动点。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法突围。", country)
         return
     s = next((s for s in sieges if s["target_c"] == country), None)
@@ -1583,7 +1657,7 @@ def _flat_nodes():
 def action_send_miners(country, x, z, miners):
     """派矿工去指定地点采矿：行军抵达后驻扎采 90 秒，然后自动回城结矿。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法派矿工。", country)
         return
     miners = int(miners or 0)
@@ -1636,7 +1710,7 @@ def action_recall_mine(country, mine_id):
 def action_raid_mine(country, mine_id):
     """掠夺他国矿队：抢走全部存矿，矿工逃散回家。耗 1 行动点 + 10 两。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法掠夺。", country)
         return
     if money_value(p) < RAID_GOLD:
@@ -1655,6 +1729,9 @@ def action_raid_mine(country, mine_id):
         return
     if not is_online(m["country"]):
         push_event(f"❌ {m['country']} 不在线，无法掠夺。", country)
+        return
+    if newbie_left(m["country"]) > 0:
+        push_event(f"❌ {m['country']} 新手保护中，不可掠夺。", country)
         return
     ore = p.setdefault("ore", {})
     tot = 0
@@ -1714,7 +1791,7 @@ def action_exchange_ore(country, direction, n=1):
 def action_destroy_bridge(country, bridge_id):
     """拆除自己国家的桥。"""
     p = players[country]
-    if p.get("eliminated") or p["ready_next"] or p["ap"] < 1:
+    if p.get("eliminated") or p["ap"] < 1:
         push_event("❌ 当前无法拆桥。", country)
         return
     br = next((b for b in bridges if b["id"] == bridge_id), None)
@@ -1886,15 +1963,6 @@ def action_gift(country, target, bing=0, liang=0, ore=None):
     push_event(f"🎁 已赠予 {target}：{'、'.join(parts)}。", country)
 
 
-def action_next_day(country):
-    p = players[country]
-    if p.get("eliminated") or p["ready_next"]:
-        return
-    p["ready_next"] = True
-    push_event(f"📢 {p['guohao']}·{country} 结束今天。", "ALL")
-    check_next_day()
-
-
 def build_scene_nodes():
     nodes = []
     for cname, info in players.items():
@@ -2026,6 +2094,7 @@ def build_state_payload(tok):
             "board": build_board(),
             "era": {"kind": era["kind"], "label": era_label(),
                     "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
+            "clock": _clock_payload(),
             "eraHistory": era_history[-200:],
             "logs": [e for e in event_logs if e["target"] == "ALL"][-30:],
         }
@@ -2043,7 +2112,7 @@ def build_state_payload(tok):
         explored_out = None
     enemies = [
         {"country": oc, "guohao": info["guohao"], "cities": list(info["cities"]),
-         "online": is_online(oc),
+         "online": is_online(oc), "newbie": newbie_left(oc),
          "allied": allied(c, oc), "truced": truced(c, oc)}
         for oc, info in players.items()
         if oc != c and not info.get("eliminated")
@@ -2059,7 +2128,6 @@ def build_state_payload(tok):
             "title": p["title"],
             "name": p["name"],
             "ap": p["ap"],
-            "readyNext": bool(p["ready_next"]),
             "eliminated": bool(p.get("eliminated")),
             "capital": p["capital"] or "未定都",
             "bing": p["bing"],
@@ -2085,6 +2153,7 @@ def build_state_payload(tok):
         "board": build_board(),
         "era": {"kind": era["kind"], "label": era_label(),
                 "dynasty": era.get("dynasty"), "guohao": era.get("dynasty_guohao")},
+        "clock": _clock_payload(),
         "eraHistory": era_history[-200:],
         "nodes": build_scene_nodes(),
         "trails": live_trails,

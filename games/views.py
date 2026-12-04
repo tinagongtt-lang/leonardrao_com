@@ -365,7 +365,7 @@ def sandbox_api_action(request):
         elif act == 'destroy_bridge':
             sandbox.action_destroy_bridge(c, str(body.get('bridge_id', '')))
         elif act == 'next_day':
-            sandbox.action_next_day(c)
+            pass  # 时钟自动推进，不再手动结束
         sandbox.save_state()
         _sandbox_broadcast()
     return JsonResponse({'ok': True})
