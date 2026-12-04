@@ -116,6 +116,7 @@
     </div>
     <div class="hud-group">
       <button id="btn-menu" type="button" class="gray" title="展开/收起菜单" onclick="toggleMenu(event)">☰ 菜单</button>
+      <button id="btn-fullscreen" type="button" class="gray" title="全屏/退出全屏" onclick="toggleFullscreen()">⛶</button>
       <a href="{% url 'games:index' %}" class="back-link">返回</a>
     </div>
   </div>
@@ -1703,6 +1704,18 @@ function toggleMenu(ev) {
   if (ev) ev.stopPropagation();
   document.getElementById("action-menu").classList.toggle("open");
 }
+function toggleFullscreen() {
+  if (!document.fullscreenElement) {
+    (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen).call(document.documentElement);
+  } else {
+    (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+  }
+}
+document.addEventListener("fullscreenchange", () => {
+  document.getElementById("btn-fullscreen").textContent = document.fullscreenElement ? "✕" : "⛶";
+  setTimeout(() => { if (typeof fitCanvas === "function") fitCanvas(); render25D(); }, 60);
+});
+
 function closeMenu() {
   document.getElementById("action-menu").classList.remove("open");
 }
