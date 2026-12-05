@@ -1201,6 +1201,7 @@ def register(name, guohao, country, title, old_tok=None):
     for c2, p2 in players.items():
         if p2.get("abdicated") and p2.get("heir") == name and not p2.get("eliminated"):
             p2["name"] = name
+            p2["title"] = title or p2["title"]   # 代号（称号）随新君主，可改
             p2["abdicated"] = False
             p2["heir"] = None
             # 新君继位：清掉旧主/其他残余 token，防止旧 token 控制已易主的国
