@@ -531,7 +531,7 @@ function openSupplyPop(kind) {
     inpEl.value = "300";
   } else {
     const WL = { 1: ["铁剑", 0.1], 2: ["钢剑", 0.3], 3: ["火枪", 0.7], 4: ["小炮", 0.9], 5: ["大炮", 1.1], 6: ["宝刀", 1.7] };
-    const wlv = (me && me.weapon) || 1;
+    const wlv = (state && state.me && state.me.weapon) || 1;
     titleEl.textContent = `屯兵（3铜板/1000兵 + 每兵${WL[wlv][1]}铜板装备${WL[wlv][0]}）`;
     inpEl.step = "1000";
     inpEl.min = "1000";
@@ -542,7 +542,7 @@ function openSupplyPop(kind) {
   const ub = document.getElementById("btn-upg-weapon");
   if (kind === "bing") {
     const NEXT = { 1: "钢剑", 2: "火枪", 3: "小炮", 4: "大炮", 5: "宝刀" };
-    const wlv = (me && me.weapon) || 1;
+    const wlv = (state && state.me && state.me.weapon) || 1;
     wr.style.display = "";
     if (!NEXT[wlv]) { ub.disabled = true; ub.textContent = "已是宝刀Lv6"; }
     else {
@@ -921,7 +921,7 @@ function atkPreview() {
   const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10) || 0;
   const sl = parseInt(document.getElementById("inp-atk-liang").value || "0", 10) || 0;
   const WPN = { 1: 1.0, 2: 1.08, 3: 1.2, 4: 1.4, 5: 1.5, 6: 1.7 };
-  const mult = WPN[(me && me.weapon) || 1];
+  const mult = WPN[(state && state.me && state.me.weapon) || 1];
   document.getElementById("atk-preview").textContent =
     `⚔ 预估攻力 ≈ ${Math.floor(sb * sl / 2 * mult).toLocaleString()}（兵×粮/2×武器 ×${mult}）`;
 }
