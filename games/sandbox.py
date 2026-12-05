@@ -1574,7 +1574,7 @@ def action_build_bridge(country, x, z):
     push_event(f"🌉 {p['guohao']}·{country} 建成一座桥（{bx:.0f}, {bz:.0f}），耗 {BRIDGE_GOLD} 两。", "ALL")
 
 
-def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True):
+def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True, joint=False):
     p = players[country]
     if p.get("abdicated"):
         push_event("❌ 已禅让大位，只能旁观。", country)
@@ -1608,7 +1608,20 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     if target_city not in tp["cities"]:
         push_event("❌ 目标城池不存在。", country)
         return
-    if send_bing <= 0 or send_liang <= 0 or p["bing"] < send_bing or p["liang"] < send_liang:
+    # 联军模式：兵粮上限=同盟总和，按比例从各盟国（含自己）扣除
+    members = [country]
+    if joint:
+        members = [c2 for c2 in [country] + p.get("allies", [])
+                   if c2 in players and not players[c2].get("eliminated")]
+        if len(members) < 2:
+            push_event("❌ 没有可出兵的盟友。", country)
+            return
+        tot_b = sum(players[m]["bing"] for m in members)
+        tot_l = sum(players[m]["liang"] for m in members)
+        if send_bing <= 0 or send_liang <= 0 or tot_b < send_bing or tot_l < send_liang:
+            push_event(f"❌ 联军兵粮不足（联军兵 {tot_b:,} / 粮 {tot_l:,}）。", country)
+            return
+    elif send_bing <= 0 or send_liang <= 0 or p["bing"] < send_bing or p["liang"] < send_liang:
         push_event("❌ 兵力或粮草不足。", country)
         return
 
@@ -1624,7 +1637,23 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     secs = max(MARCH_MIN, min(MARCH_MAX, secs))
 
     p["ap"] -= 1
-    p["liang"] -= send_liang
+    if joint:
+        # 按各家池子比例扣除兵粮（最后一个国家吃整除余量）
+        tb = tot_b or 1
+        tl = tot_l or 1
+        used_b = used_l = 0
+        for i, m in enumerate(members):
+            if i == len(members) - 1:
+                db, dl = send_bing - used_b, send_liang - used_l
+            else:
+                db = min(players[m]["bing"], int(send_bing * players[m]["bing"] / tb))
+                dl = min(players[m]["liang"], int(send_liang * players[m]["liang"] / tl))
+            players[m]["bing"] -= db
+            players[m]["liang"] -= dl
+            used_b += db
+            used_l += dl
+    else:
+        p["liang"] -= send_liang
     p["created"] = 0        # 主动出击即失去新手保护
     now = _now()
     for pb_ in route["planned"]:
@@ -1632,6 +1661,7 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     schedule("march", country, secs, {
         "target_c": target_c, "target_city": target_city,
         "send_bing": send_bing, "send_liang": send_liang,
+        "joint": members if joint else None,
         "fromX": src_pos["x"], "fromZ": src_pos["z"],
         "toX": dst_pos["x"], "toZ": dst_pos["z"],
         "via": route["path"][1:-1],
@@ -1639,6 +1669,8 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     })
 
     push_event(
+        f"⚔️ {p['guohao']}·{country} 率联军攻打 {target_c}【{target_city}】，"
+        f"行程 {route['dist']:.0f} 里{_route_note(route)}，约 {secs:.0f} 秒后接战！" if joint else
         f"⚔️ {p['guohao']}·{country} 出兵攻打 {target_c}【{target_city}】，"
         f"行程 {route['dist']:.0f} 里{_route_note(route)}，约 {secs:.0f} 秒后接战！",
         "ALL",

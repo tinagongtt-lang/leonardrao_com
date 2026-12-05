@@ -212,6 +212,9 @@
       <label style="font-size:12px;color:#cbd5e1;display:flex;align-items:center;gap:5px;cursor:pointer;">
         <input id="chk-self-bridge" type="checkbox" /> 过河自行搭桥（不走已建桥梁）
       </label>
+      <label id="lbl-joint" style="font-size:12px;color:#fbbf24;display:none;align-items:center;gap:5px;cursor:pointer;">
+        <input id="chk-joint" type="checkbox" /> 🤝 联军攻打（兵粮=同盟总和）
+      </label>
     </div>
     <div id="atk-preview" class="pop-row" style="font-size:11px;color:#94a3b8;margin-top:4px;"></div>
   </div>
@@ -938,7 +941,8 @@ function confirmAttack() {
     target_city: target.city,
     send_bing: sb,
     send_liang: sl,
-    use_bridges: !document.getElementById("chk-self-bridge").checked
+    use_bridges: !document.getElementById("chk-self-bridge").checked,
+    joint: document.getElementById("chk-joint").checked
   });
 }
 
@@ -2143,6 +2147,9 @@ function handleCanvasTap(sx, sy) {
           + (en && en.allied ? "（🤝同盟）" : en && en.truced ? "（🕊停战）" : "");
         const lvName = { 2: "·郡城", 3: "·王城" }[d.lv || 1] || "";
         document.getElementById("pop-enemy-title").textContent = `进攻 ${d.guohao}·${d.country} · ${d.city}${lvName}${off}`;
+        // 有盟友才显示联军选项
+        document.getElementById("lbl-joint").style.display =
+          (me && me.allies && me.allies.length) ? "flex" : "none";
         atkPreview();
         placePop("pop-enemy", sx + 10, sy - 10);
       }

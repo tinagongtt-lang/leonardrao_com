@@ -317,6 +317,7 @@ def sandbox_api_action(request):
                     int(body.get('send_bing', 0)),
                     int(body.get('send_liang', 0)),
                     use_bridges=bool(body.get('use_bridges', True)),
+                    joint=bool(body.get('joint', False)),
                 )
             except (ValueError, TypeError):
                 pass
