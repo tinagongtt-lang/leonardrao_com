@@ -30,7 +30,11 @@
   /* 按钮：渐变 + 悬浮抬升 */
   button { border: none; border-radius: 9px; padding: 7px 13px; font-size: 13px; font-weight: 600; color: #fff; background: linear-gradient(160deg, #3b82f6, #2563eb); cursor: pointer; letter-spacing: 0.5px; transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease; box-shadow: 0 3px 10px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
   button:hover { transform: translateY(-1px); filter: brightness(1.12); box-shadow: 0 5px 14px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18); }
-  button:active { transform: translateY(0); filter: brightness(0.95); }
+  button:active { transform: scale(0.9); filter: brightness(0.92); }
+  @keyframes btnPop { 0% { transform: scale(0.85); } 60% { transform: scale(1.06); } 100% { transform: scale(1); } }
+  button:hover { animation: btnPop 0.18s ease; }
+  .hud-stat { animation: statFade 0.3s ease; }
+  @keyframes statFade { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
   button:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 2px; }
   button.green { background: linear-gradient(160deg, #22c55e, #15803d); }
   button.amber { background: linear-gradient(160deg, #f59e0b, #b45309); }
@@ -784,11 +788,14 @@ function confirmBuild() {
   pendingSpot = null;
   document.getElementById("inp-build-name").value = "";
   hidePops();
+  addFx(spot.x, spot.z, "ring", { color: "#4ade80" });
   sendAction("build_city", { city_name: name, x: spot.x, z: spot.z });
 }
 
 function confirmRaid() {
   if (!pickedConvoy) return;
+  const lp = convoyPosNow(pickedConvoy);
+  addFx(lp.x, lp.z, "burst", { color: "#fbbf24" });
   const id = pickedConvoy.id;
   pickedConvoy = null;
   hidePops();
@@ -797,6 +804,7 @@ function confirmRaid() {
 
 function confirmDestroyBridge() {
   if (!pickedBridge) return;
+  addFx(pickedBridge.x, pickedBridge.z, "burst", { color: "#94a3b8" });
   const id = pickedBridge.id;
   pickedBridge = null;
   hidePops();
@@ -808,11 +816,14 @@ function confirmBridge() {
   const spot = pendingSpot;
   pendingSpot = null;
   hidePops();
+  addFx(spot.x, spot.z, "ring", { color: "#94a3b8" });
   sendAction("build_bridge", { x: spot.x, z: spot.z });
 }
 
 function confirmSetCapital() {
   if (!pickedOwn) return;
+  addFx(pickedOwn.x, pickedOwn.z, "ring", { color: "#fbbf24" });
+  addFx(pickedOwn.x, pickedOwn.z, "float", { txt: "👑 迁都", color: "#fde68a" });
   const city = pickedOwn.city;
   pickedOwn = null;
   hidePops();
@@ -821,6 +832,7 @@ function confirmSetCapital() {
 
 function confirmUpgrade() {
   if (!pickedOwn) return;
+  addFx(pickedOwn.x, pickedOwn.z, "ring", { color: "#7dd3fc" });
   const city = pickedOwn.city;
   pickedOwn = null;
   hidePops();
@@ -847,6 +859,8 @@ function confirmBreakout() {
   const b = parseInt(document.getElementById("bo-bing").value || "0", 10);
   const l = parseInt(document.getElementById("bo-liang").value || "0", 10);
   if (b <= 0 || l <= 0) { alert("请填写突围兵力和粮草"); return; }
+  const cap = state && state.me && (state.me.city_positions || {})[state.me.capital];
+  if (cap) { addFx(cap.x, cap.z, "burst", { color: "#f97316", dur: 2 }); addFx(cap.x, cap.z, "float", { txt: "⚔ 突围", color: "#fb923c" }); }
   hidePops();
   sendAction("breakout", { send_bing: b, send_liang: l });
 }
@@ -857,17 +871,20 @@ function confirmMine() {
   const spot = pendingSpot;
   pendingSpot = null;
   hidePops();
+  addFx(spot.x, spot.z, "float", { txt: "⛏", color: "#fbbf24" });
   sendAction("mine", { x: spot.x, z: spot.z, miners: n });
 }
 
 function confirmRecallMine() {
   if (!pickedMine) return;
+  addFx(pickedMine.x, pickedMine.z, "float", { txt: "⛏ 收队", color: "#94a3b8" });
   sendAction("recall_mine", { mine_id: pickedMine.id });
   pickedMine = null;
   hidePops();
 }
 
 function confirmRaidMine() {
+  if (pickedMine) { addFx(pickedMine.x, pickedMine.z, "burst", { color: "#f87171" }); }
   if (!pickedMine) return;
   sendAction("raid_mine", { mine_id: pickedMine.id });
   pickedMine = null;
@@ -934,6 +951,8 @@ function confirmAttack() {
   const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10);
   const sl = parseInt(document.getElementById("inp-atk-liang").value || "0", 10);
   const target = pickedEnemy;
+  addFx(target.x, target.z, "burst", { color: "#f87171", dur: 2 });
+  addFx(target.x, target.z, "float", { txt: "⚔ 进军", color: "#f87171" });
   pickedEnemy = null;
   hidePops();
   sendAction("attack", {
@@ -1763,6 +1782,134 @@ function tickClock() {
 }
 setInterval(tickClock, 1000);   // 本地每秒走钟，基准随 state 推送校准
 
+// ===== 动画特效系统 =====
+// fx 类型：ring=扩散圈 burst=粒子爆炸 float=上浮文字 fire=火焰 shake=震屏
+const fx = [];
+let shakeUntil = 0, shakeMag = 0, shakeActive = false;
+
+function addFx(x, z, kind, opt = {}) {
+  fx.push({ x, z, kind, t: performance.now(),
+            dur: opt.dur || 1.4, txt: opt.txt || "", color: opt.color || "#fbbf24" });
+}
+
+function shakeScreen(mag = 6, durMs = 400) {
+  shakeMag = Math.max(shakeMag, mag);
+  shakeUntil = Math.max(shakeUntil, performance.now() + durMs);
+}
+
+function convoyPosNow(cv) {
+  const nowReal = Date.now() / 1000;
+  const prog = cv.dur > 0 ? Math.max(0, Math.min(1, (nowReal - cv.start) / cv.dur)) : 0;
+  const pts = [{ x: cv.fromX, z: cv.fromZ }].concat(cv.via || []).concat([{ x: cv.toX, z: cv.toZ }]);
+  let tot = 0; const segLen = [];
+  for (let i = 1; i < pts.length; i++) { const d = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z); segLen.push(d); tot += d; }
+  let rem = prog * tot;
+  for (let i = 0; i < segLen.length; i++) {
+    if (rem <= segLen[i] || i === segLen.length - 1) {
+      const t = segLen[i] > 0 ? Math.min(1, rem / segLen[i]) : 0;
+      return { x: pts[i].x + (pts[i + 1].x - pts[i].x) * t, z: pts[i].z + (pts[i + 1].z - pts[i].z) * t };
+    }
+    rem -= segLen[i];
+  }
+  return { x: cv.toX, z: cv.toZ };
+}
+
+function fxRender(ctx) {
+  const now = performance.now();
+  const dpr = window.devicePixelRatio || 1;
+  const w = ctx.canvas.width / dpr, h = ctx.canvas.height / dpr;
+  for (let i = fx.length - 1; i >= 0; i--) {
+    const f = fx[i], dt = (now - f.t) / 1000;
+    if (dt > f.dur) { fx.splice(i, 1); continue; }
+    const k = dt / f.dur;
+    const e = elevAt(f.x, f.z, (state && state.nodes) || []);
+    const p = worldTo25D(f.x, e, f.z, w, h);
+    if (f.kind === "ring") {
+      ctx.strokeStyle = f.color; ctx.globalAlpha = 1 - k; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.ellipse(p.sx, p.sy, 10 + k * 70 * p.scale, (10 + k * 70 * p.scale) * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    } else if (f.kind === "burst" || f.kind === "fire") {
+      const n = f.kind === "fire" ? 14 : 18;
+      for (let j = 0; j < n; j++) {
+        const a = j * 2.399 + f.x, sp = (30 + (j * 37 % 40)) * (f.kind === "fire" ? 0.7 : 1);
+        const px = p.sx + Math.cos(a) * sp * k * 2, py = p.sy - Math.sin(a) * sp * k * 2 - (f.kind === "fire" ? k * 45 : k * 20);
+        ctx.globalAlpha = (1 - k) * 0.9;
+        ctx.fillStyle = f.kind === "fire" ? (j % 2 ? "#f87171" : "#fbbf24") : f.color;
+        ctx.beginPath(); ctx.arc(px, py, Math.max(1, 4 - k * 3), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    } else if (f.kind === "banner") {
+      ctx.globalAlpha = Math.min(1, (1 - k) * 2.4); ctx.fillStyle = f.color;
+      ctx.font = `bold ${Math.round(30 + k * 8)}px sans-serif`; ctx.textAlign = "center";
+      ctx.shadowColor = "rgba(0,0,0,0.7)"; ctx.shadowBlur = 10;
+      ctx.fillText(f.txt, w / 2, h * 0.34 - k * 24);
+      ctx.shadowBlur = 0; ctx.globalAlpha = 1;
+      continue;
+    } else if (f.kind === "float") {
+      ctx.globalAlpha = Math.min(1, (1 - k) * 2); ctx.fillStyle = f.color;
+      ctx.font = `bold ${Math.round(15 * p.scale + 4)}px sans-serif`; ctx.textAlign = "center";
+      ctx.fillText(f.txt, p.sx, p.sy - 30 - k * 46); ctx.globalAlpha = 1;
+    }
+  }
+}
+
+// 状态 diff → 特效
+let prevNodes = {}, prevConvoys = {}, prevMines = {}, prevBridges = {}, prevSieges = {}, prevDay = 0, prevBesieged = false;
+
+function fxDiff(data) {
+  const nodes = data.nodes || [];
+  // 城池：新建→金圈+名称，升级→⬆，易主→爆炸
+  const cur = {};
+  for (const n of nodes) {
+    const key = n.city + "@" + (n.x | 0) + "," + (n.z | 0);
+    cur[key] = n;
+    const old = prevNodes[key];
+    if (!old) { if (prevNodes._init) { addFx(n.x, n.z, "ring", { color: "#fbbf24" }); addFx(n.x, n.z, "float", { txt: "🏙 " + n.city, color: "#fde68a" }); } }
+    else {
+      if ((n.lv || 1) > (old.lv || 1)) addFx(n.x, n.z, "float", { txt: "⬆ 升级", color: "#7dd3fc" });
+      if (old.country !== n.country) { addFx(n.x, n.z, "burst", { color: n.color || "#f87171" }); shakeScreen(8, 500); }
+    }
+  }
+  prevNodes = cur; prevNodes._init = true;
+  // 车队：消失=抵达/被打 → 爆炸
+  const cv = {};
+  (data.convoys || []).forEach(c => { cv[c.id] = c; });
+  for (const id in prevConvoys) {
+    if (!cv[id]) { const lp = convoyPosNow(prevConvoys[id]); addFx(lp.x, lp.z, "burst", { color: "#f87171" }); shakeScreen(4, 300); }
+  }
+  prevConvoys = cv;
+  // 围城：新增→火圈，消失→大爆炸
+  const sg = {};
+  (data.sieges || []).forEach(s => { sg[s.id] = s; });
+  for (const id in sg) {
+    if (!prevSieges[id]) { const s = sg[id]; addFx(s.x, s.z, "fire", { dur: 2.2 }); addFx(s.x, s.z, "float", { txt: "🏰 围攻", color: "#f87171" }); shakeScreen(10, 700); }
+  }
+  for (const id in prevSieges) {
+    if (!sg[id]) { const s = prevSieges[id]; addFx(s.x, s.z, "burst", { dur: 2 }); shakeScreen(12, 600); }
+  }
+  prevSieges = sg;
+  // 桥：新桥→圈
+  const br = {};
+  (data.bridges || []).forEach(b => { br[b.id] = b; });
+  for (const id in br) if (!prevBridges[id] && prevBridges._init) addFx(br[id].x, br[id].z, "ring", { color: "#94a3b8" });
+  prevBridges = br; prevBridges._init = true;
+  // 矿队：新队→⛏ 字
+  const mn = {};
+  (data.mines || []).forEach(m => { mn[m.id] = m; });
+  for (const id in mn) if (!prevMines[id] && prevMines._init) addFx(mn[id].x, mn[id].z, "float", { txt: "⛏", color: "#fbbf24" });
+  for (const id in prevMines) if (!mn[id] && prevMines[id].phase !== "return") addFx(prevMines[id].x, prevMines[id].z, "float", { txt: "💰", color: "#fde68a" });
+  prevMines = mn; prevMines._init = true;
+  // 天数推进→横幅
+  if (data.day > prevDay && prevDay > 0) {
+    addFx(0, 0, "banner", { txt: `🌅 第 ${data.day} 天`, color: "#fde68a", dur: 2.4 });
+  }
+  prevDay = data.day;
+  // 自己被围→震屏
+  const bz = !!(data.me && data.me.besieged);
+  if (bz && !prevBesieged) shakeScreen(14, 900);
+  prevBesieged = bz;
+}
+
 function render25D() {
   const cvs = document.getElementById("map25d");
   if (!cvs) return;
@@ -1784,6 +1931,13 @@ function render25D() {
   bg.addColorStop(1, "#070b14");
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
+
+  // 震屏：战斗/围攻时整体位移衰减
+  shakeActive = performance.now() < shakeUntil;
+  if (shakeActive) {
+    ctx.save();
+    ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag);
+  }
 
   // 无限程序化地形（山坡/河流/湖泊/小溪），建城/搭桥模式加青色扫描网格
   drawTerrain(ctx, w, h);
@@ -1924,6 +2078,8 @@ function render25D() {
     });
   }
 
+  fxRender(ctx);
+  if (shakeActive) ctx.restore();
   ctx.restore();
   tutPlaceBubble();
   renderMinimap();
@@ -2187,6 +2343,7 @@ function handleCanvasTap(sx, sy) {
 }
 
 function applyState(data) {
+  fxDiff(data);
   state = data;
   // 版本自校准：服务端代码更新过 → 强制刷新拿新页面（防一切缓存陈旧）
   if (data.v && data.v !== PAGE_V && !tutMode && !_vWarned) {
