@@ -890,9 +890,11 @@ def update_city_blocks(now):
             else:
                 if t in pending:
                     pending.remove(t)
-                p["bing"] = max(0, p["bing"] - int(d["send_bing"] * 0.5))
+                # 追捕战败：一半阵亡，残兵撤回
+                p["bing"] += int(d["send_bing"] * 0.5)
+                p["liang"] += int(d["send_liang"] * 0.5)
                 tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
-                push_event(f"🛡️ {oc}【{city}】拦下 {c} 的追捕军，追捕失败撤回。", "ALL")
+                push_event(f"🛡️ {oc}【{city}】拦下 {c} 的追捕军，残部撤回。", "ALL")
         else:
             survived = _march_battle(c, p, d, oc, city)
             if not survived:
@@ -933,8 +935,10 @@ def update_chases(now):
                 push_event(f"🏇 {p['guohao']}·{c} 追上 {tgt['country']} 迁都队，斩首成功！", "ALL")
                 _capture_city(c, tgt["country"], tp["capital"], True, extra_bing=d["send_bing"])
             else:
-                p["bing"] = max(0, p["bing"] - int(d["send_bing"] * 0.5))
-                push_event(f"🛡️ {tgt['country']} 迁都卫队击退 {c} 的追捕军，迁都继续。", "ALL")
+                # 斩首失败：一半阵亡，残兵撤回
+                p["bing"] += int(d["send_bing"] * 0.5)
+                p["liang"] += int(d["send_liang"] * 0.5)
+                push_event(f"🛡️ {tgt['country']} 迁都卫队击退 {c} 的追捕军，残部撤回。", "ALL")
             changed += 1
             continue
         # 朝目标当前位置行军一步（途经桥，不能飞水面）
@@ -969,9 +973,9 @@ def update_abdications(now):
     return changed
 
 
-def _capture_city(c, tc, target_city, is_cap, extra_bing=0):
+def _capture_city(c, tc, target_city, is_cap, extra_bing=0, captured=0):
     """攻城胜利结算：普通城转易主+掠夺三成；都城则灭国。
-    extra_bing：攻城存活部队转占领军并入胜者（破城时守军常被磨光）。"""
+    extra_bing：攻城存活部队转占领军并入胜者；captured：围城俘虏的守军。"""
     p, tp = players[c], players[tc]
     p["wins"] = p.get("wins", 0) + 1
     if is_cap:
@@ -989,9 +993,10 @@ def _capture_city(c, tc, target_city, is_cap, extra_bing=0):
         pore = p.setdefault("ore", {})
         for k, v in tore.items():
             pore[k] = pore.get(k, 0) + v
-        p["bing"] += tp["bing"] + int(extra_bing or 0)
+        p["bing"] += tp["bing"] + int(extra_bing or 0) + int(captured or 0)
         p["liang"] += tp["liang"]
-        loot_note = f"缴获 {tp['bing']:,} 残兵 + {int(extra_bing or 0):,} 攻城占领军、{tp['liang']:,} 粮、全部钱物"
+        loot_note = (f"缴获 {tp['bing'] + int(captured or 0):,} 残兵（守军 {tp['bing']:,}+俘虏 {int(captured or 0):,}）"
+                     f" + {int(extra_bing or 0):,} 攻城占领军、{tp['liang']:,} 粮、全部钱物")
         tp.update({
             "ore": {}, "liang": 0, "bing": 0,
             "cities": [], "city_positions": {}, "capital": None,
@@ -1087,12 +1092,15 @@ def update_sieges(now):
         def_s = calc_def_score(tp, True, city_levels.get(city, 1))
         # 攻方强度：守防压制 + 自损衰减
         s["atk"] -= def_s * SIEGE_DEF_PRESS * dt + s["atk"] * SIEGE_ATK_BLEED * dt
-        # 守方流血：围攻磨掉守军
-        tp["bing"] = max(0, tp["bing"] - int(s["atk"] * 0.0004 * dt))
+        # 守方流血：围攻磨掉守军——其中 40% 被俘投降（破城时成为缴获残兵）
+        lost_b = int(s["atk"] * 0.0004 * dt)
+        tp["bing"] = max(0, tp["bing"] - lost_b)
+        s["captured"] = s.get("captured", 0) + int(lost_b * 0.4)
         if s["atk"] <= 0 or def_s <= 0:
             sieges.remove(s)
             if def_s <= 0:
-                _capture_city(c, tc, city, True, extra_bing=s["send_bing"])
+                _capture_city(c, tc, city, True,
+                              extra_bing=s["send_bing"], captured=s.get("captured", 0))
             else:
                 push_event(f"🛡️ {tc} 都城【{city}】瓦解了 {c} 的围攻！", "ALL")
             changed += 1
@@ -1100,7 +1108,8 @@ def update_sieges(now):
         if now >= s["end"]:
             sieges.remove(s)
             if s["atk"] > def_s:
-                _capture_city(c, tc, city, True, extra_bing=s["send_bing"])
+                _capture_city(c, tc, city, True,
+                              extra_bing=s["send_bing"], captured=s.get("captured", 0))
             else:
                 tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.05))
                 push_event(f"🛡️ {tc} 都城【{city}】击退围攻，{c} 攻城部队溃散撤回！", "ALL")
