@@ -186,6 +186,7 @@
     <div id="pop-own-title" class="pop-title">我方城池</div>
     <div class="pop-row">
       <button type="button" class="green" onclick="confirmSetCapital()">设为都城 / 迁都</button>
+      <button type="button" class="amber" onclick="confirmSetGranary()">🌾 设为粮仓</button>
       <button type="button" class="gray" id="btn-upgrade" onclick="confirmUpgrade()">升级</button>
       <button type="button" class="green" id="btn-breakout" style="display:none" onclick="showBreakoutPop()">⚔ 突围</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
@@ -219,15 +220,27 @@
       <label id="lbl-joint" style="font-size:12px;color:#fbbf24;display:none;align-items:center;gap:5px;cursor:pointer;">
         <input id="chk-joint" type="checkbox" /> 🤝 联军攻打（兵粮=同盟总和）
       </label>
+      <label style="font-size:12px;color:#7dd3fc;display:flex;align-items:center;gap:5px;cursor:pointer;">
+        <input id="chk-avoid" type="checkbox" /> 🏳 避战（途中不迎战遭遇战）
+      </label>
     </div>
+    <div class="pop-row" style="margin-top:6px;font-size:11px;color:#fbbf24;align-items:center;gap:6px;">
+      <span id="atk-route">路线：→ 目标城</span>
+      <button type="button" class="gray" style="padding:2px 8px;font-size:11px;" onclick="clearRoute()">清除途经点</button>
+    </div>
+    <div class="pop-row" style="font-size:10px;color:#64748b;margin-top:-4px;">弹窗开着时继续点地图上的敌城/地面可追加途经点（逐个击破）</div>
     <div id="atk-preview" class="pop-row" style="font-size:11px;color:#94a3b8;margin-top:4px;"></div>
   </div>
 
-  <!-- 3.4 劫敌方行军粮道 -->
+  <!-- 3.4 派军追捕迁都队 -->
   <div id="pop-raid" class="canvas-pop">
-    <div id="pop-raid-title" class="pop-title">劫粮乱军</div>
+    <div id="pop-raid-title" class="pop-title">派军追捕</div>
     <div class="pop-row">
-      <button type="button" class="red" onclick="confirmRaid()">劫粮乱军（1行动点+10铜板）</button>
+      <input type="number" id="ch-bing" min="100" step="100" placeholder="追捕兵力" />
+      <input type="number" id="ch-liang" min="10" step="10" placeholder="随军粮草" />
+    </div>
+    <div class="pop-row">
+      <button type="button" class="red" onclick="confirmChase()">🏇 派军追捕（追上即斩首）</button>
       <button type="button" class="gray" onclick="hidePops()">关闭</button>
     </div>
   </div>
@@ -452,6 +465,7 @@ let pickedMine = null;
 let pickedOwn = null;
 let pickedEnemy = null;
 let pickedConvoy = null;
+let attackRoute = [];   // 行军路线途经点 [{x,z,c?,city?}]
 let pickedBridge = null;
 let supplyKind = "liang";
 let scoutIdx = 0;
@@ -469,6 +483,19 @@ function hidePops() {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
+  attackRoute = [];
+}
+
+function updateRouteLabel() {
+  const el = document.getElementById("atk-route");
+  if (!el) return;
+  if (!attackRoute.length) { el.textContent = "路线：→ 目标城"; return; }
+  el.textContent = "路线：都城 → " + attackRoute.map(s => s.city || `(${s.x | 0},${s.z | 0})`).join(" → ");
+}
+
+function clearRoute() {
+  attackRoute = attackRoute.slice(0, 1);   // 保留最终目标城
+  updateRouteLabel();
 }
 
 function placePop(popId, x, y) {
@@ -792,14 +819,24 @@ function confirmBuild() {
   sendAction("build_city", { city_name: name, x: spot.x, z: spot.z });
 }
 
-function confirmRaid() {
+function confirmChase() {
   if (!pickedConvoy) return;
-  const lp = convoyPosNow(pickedConvoy);
-  addFx(lp.x, lp.z, "burst", { color: "#fbbf24" });
+  const b = parseInt(document.getElementById("ch-bing").value || "0", 10);
+  const l = parseInt(document.getElementById("ch-liang").value || "0", 10);
+  if (b <= 0 || l <= 0) { alert("请填写追捕兵力和粮草"); return; }
   const id = pickedConvoy.id;
   pickedConvoy = null;
   hidePops();
-  sendAction("raid", { task_id: id });
+  sendAction("chase", { task_id: id, send_bing: b, send_liang: l });
+}
+
+function confirmSetGranary() {
+  if (!pickedOwn) return;
+  const city = pickedOwn.city;
+  addFx(pickedOwn.x, pickedOwn.z, "float", { txt: "🌾 粮仓", color: "#fde68a" });
+  pickedOwn = null;
+  hidePops();
+  sendAction("set_granary", { target_city: city });
 }
 
 function confirmDestroyBridge() {
@@ -961,7 +998,9 @@ function confirmAttack() {
     send_bing: sb,
     send_liang: sl,
     use_bridges: !document.getElementById("chk-self-bridge").checked,
-    joint: document.getElementById("chk-joint").checked
+    joint: document.getElementById("chk-joint").checked,
+    avoid: document.getElementById("chk-avoid").checked,
+    route: attackRoute.map(s => ({ x: s.x, z: s.z, c: s.c || "", city: s.city || "" }))
   });
 }
 
@@ -1489,13 +1528,27 @@ function drawMines(ctx, w, h) {
   for (const m of mines) {
     const col = m.color || "#f59e0b";
     let wx = m.x, wz = m.z, moving = false;
-    if (m.phase === "travel") {
+    // 矿工沿 via 折线走（过桥，不飞水面）
+    const mpts = (m.phase === "travel")
+      ? [{ x: m.fromX, z: m.fromZ }].concat(m.via || []).concat([{ x: m.x, z: m.z }])
+      : (m.phase === "return")
+        ? [{ x: m.x, z: m.z }].concat((m.via || []).slice().reverse()).concat([{ x: m.fromX, z: m.fromZ }])
+        : null;
+    if (mpts) {
       const t = m.dur > 0 ? Math.max(0, Math.min(1, (now - m.start) / m.dur)) : 0;
-      wx = m.fromX + (m.x - m.fromX) * t; wz = m.fromZ + (m.z - m.fromZ) * t;
-      moving = true;
-    } else if (m.phase === "return") {
-      const t = m.dur > 0 ? Math.max(0, Math.min(1, (now - m.start) / m.dur)) : 0;
-      wx = m.x + (m.fromX - m.x) * t; wz = m.z + (m.fromZ - m.z) * t;
+      let tot = 0; const segs = [];
+      for (let i = 1; i < mpts.length; i++) { const L = Math.hypot(mpts[i].x - mpts[i - 1].x, mpts[i].z - mpts[i - 1].z); segs.push(L); tot += L; }
+      let dd = t * tot;
+      wx = mpts[0].x; wz = mpts[0].z;
+      for (let i = 0; i < segs.length; i++) {
+        if (dd <= segs[i] || i === segs.length - 1) {
+          const tt = segs[i] > 0 ? dd / segs[i] : 0;
+          wx = mpts[i].x + (mpts[i + 1].x - mpts[i].x) * Math.min(1, tt);
+          wz = mpts[i].z + (mpts[i + 1].z - mpts[i].z) * Math.min(1, tt);
+          break;
+        }
+        dd -= segs[i];
+      }
       moving = true;
     }
     const p = worldTo25D(wx, 0.3, wz, w, h);
@@ -1515,10 +1568,7 @@ function drawMines(ctx, w, h) {
       ctx.fillRect(p.sx - tw2 / 2, p.sy - 26, tw2, 13);
       ctx.fillStyle = "#fde68a"; ctx.fillText(lbl, p.sx, p.sy - 19);
     } else if (moving) {
-      const pts = m.phase === "travel"
-        ? [{ x: m.fromX, z: m.fromZ }, { x: m.x, z: m.z }]
-        : [{ x: m.x, z: m.z }, { x: m.fromX, z: m.fromZ }];
-      const spts = pts.map(q => worldTo25D(q.x, 0.3, q.z, w, h));
+      const spts = (mpts || []).map(q => worldTo25D(q.x, 0.3, q.z, w, h));
       ctx.save(); ctx.setLineDash([4, 5]); ctx.strokeStyle = col; ctx.lineWidth = 1.8; ctx.globalAlpha = 0.7;
       ctx.beginPath(); ctx.moveTo(spts[0].sx, spts[0].sy); ctx.lineTo(spts[1].sx, spts[1].sy); ctx.stroke();
       ctx.restore();
@@ -1600,9 +1650,10 @@ function drawConvoys(ctx, w, h) {
       }
       d -= segLen[i];
     }
+    if (cv.px !== undefined && cv.px !== null) { wx = cv.px; wz = cv.pz; }  // 追捕军实时坐标
     const mp = worldTo25D(wx, 0.25, wz, w, h);
     const mx = mp.sx, my = mp.sy;
-    const icon = cv.kind === "move_capital" ? "👑" : "⚔";
+    const icon = cv.kind === "move_capital" ? "👑" : cv.kind === "chase" ? "🏇" : "⚔";
     ctx.beginPath();
     ctx.arc(mx, my, 10, 0, Math.PI * 2);
     ctx.fillStyle = col;
@@ -1616,8 +1667,8 @@ function drawConvoys(ctx, w, h) {
     ctx.fillStyle = "#fff";
     ctx.fillText(icon, mx, my + 0.5);
 
-    // 敌方行军/围城部队可点：记录命中区供劫粮
-    if ((cv.kind === "march" || cv.kind === "siege") && cv.country !== meCountry) {
+    // 敌方迁都队可点：派军追捕
+    if (cv.kind === "move_capital" && cv.country !== meCountry) {
       convoyHitboxes.push({ sx: mx, sy: my, r: 14, data: cv });
     }
 
@@ -1627,6 +1678,8 @@ function drawConvoys(ctx, w, h) {
       ? `${cv.guohao} 迁都 →${cv.targetCity} ${eta}s`
       : cv.kind === "siege"
         ? `🏰 ${cv.guohao} 围攻${cv.targetCity} ${eta}s`
+      : cv.kind === "chase"
+        ? `🏇 ${cv.guohao} 追捕 ${Number(cv.bing || 0).toLocaleString()}兵`
         : `⚔ ${Number(cv.bing || 0).toLocaleString()} · 粮 ${Number(cv.liang || 0).toLocaleString()} →${cv.targetCity} ${eta}s`;
     ctx.font = 'bold 11px "Microsoft YaHei", sans-serif';
     const tw = ctx.measureText(label).width + 10;
@@ -1961,6 +2014,28 @@ function render25D() {
   drawSieges(ctx, w, h);
   drawMines(ctx, w, h);
 
+  // 规划中的行军路线：都城 → 各途经点，编号圆点
+  if (attackRoute.length && state && state.me) {
+    const capNode = (state.nodes || []).find(n => n.country === state.me.country && n.isCapital);
+    if (capNode) {
+      const rp = [{ x: capNode.x, z: capNode.z }].concat(attackRoute);
+      ctx.save();
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.9)"; ctx.lineWidth = 2.5; ctx.setLineDash([10, 6]);
+      ctx.beginPath();
+      rp.forEach((s, i) => { const pp = worldTo25D(s.x, 0.25, s.z, w, h); i ? ctx.lineTo(pp.sx, pp.sy) : ctx.moveTo(pp.sx, pp.sy); });
+      ctx.stroke(); ctx.setLineDash([]);
+      attackRoute.forEach((s, i) => {
+        const pp = worldTo25D(s.x, 0.25, s.z, w, h);
+        ctx.beginPath(); ctx.arc(pp.sx, pp.sy, 9, 0, Math.PI * 2);
+        ctx.fillStyle = s.city ? "#ef4444" : "#64748b"; ctx.fill();
+        ctx.strokeStyle = "#0f172a"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = "#fff"; ctx.font = "bold 10px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(i + 1), pp.sx, pp.sy + 0.5);
+      });
+      ctx.restore();
+    }
+  }
+
   if (pendingSpot) {
     const spotE = elevAt(pendingSpot.x, pendingSpot.z, (state && state.nodes) || []);
     const sp = worldTo25D(pendingSpot.x, spotE * ELEV_K + 0.03, pendingSpot.z, w, h);
@@ -2046,7 +2121,7 @@ function render25D() {
     );
 
     const flagTop = worldTo25D(n.x, wallH + (n.isCapital ? 0.65 : 0.35) + poleH + 0.35, n.z, w, h);
-    const label = `${n.isCapital ? "👑 " : ""}${n.guohao}·${n.country} · ${n.city}`;
+    const label = `${n.isCapital ? "👑 " : ""}${n.isGranary ? "🌾 " : ""}${n.guohao}·${n.country} · ${n.city}`;
     const subLabel = `兵 ${Number(n.bing || 0).toLocaleString()}${({ 2: " · 郡城", 3: " · 王城" })[n.lv || 1] || ""}`;
     ctx.font = 'bold 12px "Microsoft YaHei", sans-serif';
     const tw = Math.max(ctx.measureText(label).width, ctx.measureText(subLabel).width) + 16;
@@ -2254,12 +2329,14 @@ function handleCanvasTap(sx, sy) {
     }
   }
 
-  // 敌方行军车队：劫粮乱军
+  // 敌方迁都队：派军追捕（追上即按打首都斩首）
+  const meC = state && state.me ? state.me.country : "";
   for (const hb of convoyHitboxes) {
-    if (Math.hypot(sx - hb.sx, sy - hb.sy) <= hb.r) {
+    if (hb.data.kind === "move_capital" && hb.data.country !== meC
+        && Math.hypot(sx - hb.sx, sy - hb.sy) <= hb.r) {
       pickedConvoy = hb.data;
       document.getElementById("pop-raid-title").textContent =
-        `劫粮 ${hb.data.guohao}·${hb.data.country} 行军部队（兵 ${Number(hb.data.bing).toLocaleString()}）`;
+        `追捕 ${hb.data.guohao}·${hb.data.country} 的迁都队 →【${hb.data.targetCity || "?"}】`;
       placePop("pop-raid", sx + 10, sy - 10);
       return;
     }
@@ -2296,7 +2373,17 @@ function handleCanvasTap(sx, sy) {
         document.getElementById("btn-breakout").style.display = (d.isCapital && me.besieged) ? "" : "none";
         placePop("pop-own", sx + 10, sy - 10);
       } else {
+        const enemyPopOpen = document.getElementById("pop-enemy").style.display === "block";
         pickedEnemy = d;
+        if (enemyPopOpen && attackRoute.length) {
+          // 追加途经点：路线上逐个击破
+          attackRoute.push({ x: d.x, z: d.z, c: d.country, city: d.city });
+          updateRouteLabel();
+          render25D();
+          return;
+        }
+        attackRoute = [{ x: d.x, z: d.z, c: d.country, city: d.city }];
+        updateRouteLabel();
         const en = (state.enemies || []).find(e => e.country === d.country);
         const off = (en && en.online === false ? "（离线·不可攻击）" : "")
           + (en && en.newbie > 0 ? `（🐣新手保护 ${en.newbie}s）` : "")
@@ -2311,6 +2398,15 @@ function handleCanvasTap(sx, sy) {
       }
       return;
     }
+  }
+
+  // 攻击弹窗开着时点地面 → 追加行军途经点
+  if (document.getElementById("pop-enemy").style.display === "block" && attackRoute.length) {
+    const gz = screenTo25DGround(sx, sy, window.innerWidth, window.innerHeight);
+    attackRoute.push({ x: Math.round(gz.x * 10) / 10, z: Math.round(gz.z * 10) / 10 });
+    updateRouteLabel();
+    render25D();
+    return;
   }
 
   if (buildMode) {
@@ -2509,11 +2605,11 @@ const TUT_STEPS = [
   { key: "bridge", hl: "btn-bridge", on: "build_bridge", hintWater: true,
     text: "⑤ 点【搭桥】→ 再点地图上的<b>河流/湖泊</b>（闪烁圈是建议位置）→ 确认造桥。" },
   { key: "attack", on: "attack",
-    text: "⑥ 点敌方【演】城 → 输入兵力和粮草 → 【出兵攻打】。行军路线会绕桥或自己搭桥。" },
+    text: "⑥ 点敌方【演】城 → 输入兵力和粮草 → 【出兵攻打】。行军路线会绕桥或自己搭桥。<b>路线行军</b>：弹窗开着时继续点敌城/地面可追加途经点，沿途逐个击破！" },
   { key: "watch", auto: "convoyDone",
     text: "看军队沿折线推进：过河走桥，没有桥会现场搭。等它抵达攻城……" },
-  { key: "raid", on: "raid", spawn: "raidConvoy",
-    text: "⑦ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——<b>点车队</b>，选【劫粮乱军】断它粮草，士兵会哗变反叛。" },
+  { key: "raid", next: true, spawn: "raidConvoy",
+    text: "⑦ 敌国反攻了！它的<b>行军车队</b>（⚔ 标记）正在路上——两军相距 100 米内会自动<b>遭遇战</b>（出兵弹窗勾【避战】可不迎战）；攻下对方<b>🌾粮仓城</b>能劫走六成粮草（你可随时【🌾设为粮仓】转移存粮城）。" },
   { key: "flee", on: "set_capital", auto2: "fleeResolved", spawn: "attackCapital",
     text: "⑧ 危险：敌军直扑你的<b>都城</b>！都城陷落=灭国——赶紧<b>点你另一座城</b>（刚打下的演城），选【设为都城 / 迁都】跑路！" },
   { key: "mine", hl: "btn-mine", on: "mine",
@@ -2523,7 +2619,7 @@ const TUT_STEPS = [
   { key: "sellore", hl: "btn-ore", on: "sell_ore",
     text: "⑩ 点【矿仓】：铜/银/金板本身就是<b>钱币</b>（顶栏直接显示），不用卖；石头和钻石点【出售石头+钻石】换铜板。<b>兑换</b>：选方向 → 输入想得到的数量，自动算出要付出多少（2 铜=1 银、10 银=1 金）。注意：真实对局里敌国可以<b>掠夺你的矿队</b>抢走存矿！" },
   { key: "siege", next: true, spawn: "demoSiege",
-    text: "⑪ <b>围城战</b>：攻打<b>都城</b>不会一战定胜负——会变成 75 秒<b>围攻</b>（看演城外那圈脉动红圈+金色倒计时弧）。守方能【突围】削围攻、屯兵买粮实时增援、或迁都跑路（迁走围攻就扑空）；围攻部队也能被<b>劫粮</b>。别国军队此时抵达：帮攻还是帮守，取决于它和守方的外交关系。" },
+    text: "⑪ <b>围城战</b>：攻打<b>都城</b>不会一战定胜负——会变成 75 秒<b>围攻</b>（看演城外那圈脉动红圈+金色倒计时弧）。守方能【突围】削围攻、屯兵买粮实时增援、或迁都跑路（迁走围攻就扑空）；但迁都队可被别国<b>派军追捕</b>，追上即斩首！别国军队此时抵达：帮攻还是帮守，取决于它和守方的外交关系。" },
   { key: "diplo", next: true, hl: "btn-diplo",
     text: "⑫ 【🕊️ 外交】面板：提议<b>结盟</b>——同盟互不攻击、<b>共享小地图探索视野</b>、能派兵驰援被围的盟友，还能【🎁 赠送】互送铜/银/金板、矿石、兵、粮；也可提议<b>停战 12/48 小时</b>。对方接受才生效，同盟可随时单方面撕毁。" },
   { key: "minimap", next: true, anchorEl: "minimap-box", showMinimap: true,

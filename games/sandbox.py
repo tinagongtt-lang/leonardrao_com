@@ -43,6 +43,8 @@ BRIDGE_NEAR = 100.0      # 过河点 100x100 范围内可用已建桥
 BRIDGE_SEC_PER_M = 0.5   # 逢水搭桥：每米 0.5 秒
 MOUNTAIN_PER_UNIT = 3.0  # 翻山每里额外耗时
 BRIDGE_GOLD = 30         # 提前造桥耗银
+ENCOUNTER_UNITS = 100.0 / METERS_PER_UNIT  # 行军遭遇战触发距离（100 米）
+CHASE_SPEED = 1.0 / MOVE_PER_UNIT          # 追捕速度 = 迁都车队同速（单位/秒）
 MAX_BRIDGES = 200
 
 # 战争迷雾：探索网格 6 世界单位（≈120m）；视野半径
@@ -214,6 +216,26 @@ def _drop_diplomacy(c):
     ally_offers[:] = [o for o in ally_offers if c not in (o["from"], o["to"])]
     truce_offers[:] = [o for o in truce_offers if c not in (o["from"], o["to"])]
     truces[:] = [t for t in truces if c not in (t["a"], t["b"])]
+
+
+def _eliminate_country(c, note=""):
+    """整国灭亡：清空城池/资源/任务/外交（无人继位、追捕斩首都走这里）。"""
+    tp = players.get(c)
+    if not tp or tp.get("eliminated"):
+        return
+    tp.update({
+        "ore": {}, "liang": 0, "bing": 0,
+        "cities": [], "city_positions": {}, "capital": None, "granary": None,
+        "eliminated": True, "abdicated": False, "heir": None,
+        "exp_gen": tp.get("exp_gen", 0) + 1,
+    })
+    pending[:] = [t for t in pending if t["country"] != c]
+    sieges[:] = [s for s in sieges if s["target_c"] != c and s["attacker"] != c]
+    mines[:] = [m for m in mines if m["country"] != c]
+    _drop_diplomacy(c)
+    tp["allies"] = []
+    push_event(f"💀 【{tp['guohao']}·{c}】灭亡！{note}", "ALL")
+    update_era()
 
 
 # ===== 程序化地形（与前端 sandbox.html 同一噪声的 Python 移植）=====
@@ -650,6 +672,8 @@ def _resolve_task(t):
         p["cities"].append(name)
         p["city_positions"][name] = {"x": d["x"], "z": d["z"]}
         city_levels.setdefault(name, 1)
+        if not p.get("granary"):
+            p["granary"] = name
         push_event(f"🏰 【{name}】建成（{c}）。", "ALL")
 
     elif kind == "upgrade_city":
@@ -669,59 +693,228 @@ def _resolve_task(t):
             push_event(f"❌ {c} 迁都失败：【{target}】已失守。", c)
 
     elif kind == "march":
-        tc = d["target_c"]
-        tp = players.get(tc)
-        if not tp or tp.get("eliminated"):
-            push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达时 {tc} 已不复存在，撤军。", "ALL")
-            return
-        target_city = d["target_city"]
-        if target_city not in tp["cities"]:
-            push_event(f"⚔️ {p['guohao']}·{c} 的部队扑空：【{target_city}】已易主，撤军。", "ALL")
-            return
-        send_bing, send_liang = d["send_bing"], d["send_liang"]
-        # 关键：是否都城按「兵到时」判定；迁都途中王都在路上，斩首无效
-        cap_on_road = any(t2["kind"] == "move_capital" and t2["country"] == tc for t2 in pending)
-        is_cap = target_city == tp["capital"] and not cap_on_road
-        atk_s = send_bing * (send_liang / 2.0) * wpn(p)[1]
-        def_s = calc_def_score(tp, is_cap, city_levels.get(target_city, 1))
-        if cap_on_road and target_city == tp["capital"]:
-            push_event(f"🏃 {tc} 都城正在迁移路上，{p['guohao']}·{c} 未能直取王都！", "ALL")
-        push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达 {tc}【{target_city}】，开战！", "ALL")
+        _resolve_march_leg(t, p)
 
-        # 该城正被围攻 → 攻城方援军加入围攻
-        sg = next((s for s in sieges if s["target_c"] == tc and s["city"] == target_city), None)
-        if sg and sg["attacker"] != c:
-            if allied(c, tc) or truced(c, tc):
-                # 同盟/停战国派兵抵达 → 驰援守方，削弱围攻
-                sg["atk"] -= atk_s
-                push_event(f"🤝 {p['guohao']}·{c} 驰援 {tc}！【{target_city}】围攻强度被削弱。", "ALL")
-                if sg["atk"] <= 0:
-                    sieges.remove(sg)
-                    push_event(f"🛡️ {c} 援军击溃了 {sg['attacker']} 的包围圈，{tc} 解围！", "ALL")
-            else:
-                sg["atk"] += atk_s
-                push_event(f"🏰 {p['guohao']}·{c} 加入对【{target_city}】的围攻，攻城强度提升！", "ALL")
-            return
-        if is_cap:
-            # 围城战：都城不再一战定胜负——围攻持续消耗，守方可突围/增援
-            sieges.append({
-                "id": secrets.token_hex(5), "attacker": c, "target_c": tc,
-                "city": target_city, "send_bing": send_bing, "send_liang": send_liang,
-                "atk": atk_s, "start": _now(), "end": _now() + SIEGE_SECS,
-                "last": _now(),
-            })
-            push_event(
-                f"🏰 {p['guohao']}·{c} 围攻 {tc} 都城【{target_city}】！"
-                f"{SIEGE_SECS:.0f} 秒内守防崩溃则破城——守方还可突围、增援或迁都。", "ALL")
-            return
+    elif kind == "chase":
+        # 追捕任务超时/目标没了（update_chases 已处理追上/追丢）→ 剩余部队回城
+        p["bing"] += d.get("send_bing", 0)
+        p["liang"] += d.get("send_liang", 0)
+        push_event(f"🏇 {p['guohao']}·{c} 的追捕军未能截获目标，撤回都城。", "ALL")
 
-        if atk_s > def_s:
-            p["bing"] = max(0, p["bing"] - int(send_bing * 0.1))
-            _capture_city(c, tc, target_city, is_cap)
+
+def _schedule_march_leg(p, c, send_bing, send_liang, fx, fz, stop, rest, avoid, joint, use_bridges):
+    """排一段行军腿：途经点/城池按顺序逐个走。"""
+    route = analyze_route(fx, fz, stop["x"], stop["z"], use_bridges=use_bridges, builder=c)
+    secs = route["dist"] * MARCH_PER_UNIT + route["bridge_secs"] + route["mountain_len"] * MOUNTAIN_PER_UNIT
+    secs = max(MARCH_MIN, min(MARCH_MAX, secs))
+    now = _now()
+    for pb_ in route["planned"]:
+        pb_["reveal_at"] = now + secs * pb_.get("frac", 1.0)
+    schedule("march", c, secs, {
+        "target_c": stop.get("c"), "target_city": stop.get("city"),
+        "send_bing": send_bing, "send_liang": send_liang,
+        "joint": joint, "avoid": bool(avoid), "use_bridges": use_bridges,
+        "fromX": fx, "fromZ": fz, "toX": stop["x"], "toZ": stop["z"],
+        "via": route["path"][1:-1], "planned_bridges": route["planned"],
+        "route": rest,
+    })
+    tgt = f"{stop.get('c')}【{stop.get('city')}】" if stop.get("city") else f"({stop['x']:.0f},{stop['z']:.0f})"
+    push_event(
+        f"⚔️ {p['guohao']}·{c} 进军 {tgt}，行程 {route['dist']:.0f} 里"
+        f"{_route_note(route)}，约 {secs:.0f} 秒后抵达。", "ALL")
+    push_march_trail(c, p.get("capital") or c, {"x": fx, "z": fz},
+                     stop.get("c") or c, stop.get("city") or "途经点", stop,
+                     p.get("color", "#3b82f6"), secs, via=route["path"][1:-1])
+
+
+def _resolve_march_leg(t, p):
+    """行军抵达当前途经点：有城则战，胜/空点继续下一站。"""
+    c, d = t["country"], t["data"]
+    survived = True
+    if d.get("target_c") and d.get("target_city"):
+        survived = _march_battle(c, p, d, d["target_c"], d["target_city"])
+    rest = d.get("route") or []
+    if survived and rest and not p.get("eliminated"):
+        _schedule_march_leg(p, c, d["send_bing"], d["send_liang"],
+                            d["toX"], d["toZ"], rest[0], rest[1:],
+                            d.get("avoid"), d.get("joint"), d.get("use_bridges", True))
+
+
+def _march_battle(c, p, d, tc, target_city):
+    """单城攻防结算。返回 True=部队存活可继续行军，False=终止（围城/战败/驰援）。"""
+    tp = players.get(tc)
+    if not tp or tp.get("eliminated"):
+        push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达时 {tc} 已不复存在，继续赶路。", "ALL")
+        return True
+    if target_city not in tp["cities"]:
+        push_event(f"⚔️ {p['guohao']}·{c} 的部队扑空：【{target_city}】已易主，继续赶路。", "ALL")
+        return True
+    send_bing, send_liang = d["send_bing"], d["send_liang"]
+    # 关键：是否都城按「兵到时」判定；迁都途中王都在路上，斩首无效
+    cap_on_road = any(t2["kind"] == "move_capital" and t2["country"] == tc for t2 in pending)
+    is_cap = target_city == tp["capital"] and not cap_on_road
+    atk_s = send_bing * (send_liang / 2.0) * wpn(p)[1]
+    def_s = calc_def_score(tp, is_cap, city_levels.get(target_city, 1))
+    if cap_on_road and target_city == tp["capital"]:
+        push_event(f"🏃 {tc} 都城正在迁移路上，{p['guohao']}·{c} 未能直取王都！", "ALL")
+    push_event(f"⚔️ {p['guohao']}·{c} 的部队抵达 {tc}【{target_city}】，开战！", "ALL")
+
+    # 该城正被围攻 → 攻城方援军加入围攻
+    sg = next((s for s in sieges if s["target_c"] == tc and s["city"] == target_city), None)
+    if sg and sg["attacker"] != c:
+        if allied(c, tc) or truced(c, tc):
+            # 同盟/停战国派兵抵达 → 驰援守方，削弱围攻
+            sg["atk"] -= atk_s
+            push_event(f"🤝 {p['guohao']}·{c} 驰援 {tc}！【{target_city}】围攻强度被削弱。", "ALL")
+            if sg["atk"] <= 0:
+                sieges.remove(sg)
+                push_event(f"🛡️ {c} 援军击溃了 {sg['attacker']} 的包围圈，{tc} 解围！", "ALL")
         else:
-            p["bing"] = max(0, p["bing"] - int(send_bing * 0.5))
-            tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
-            push_event(f"🛡️ {tc} 守住【{target_city}】，击退 {c}！", "ALL")
+            sg["atk"] += atk_s
+            push_event(f"🏰 {p['guohao']}·{c} 加入对【{target_city}】的围攻，攻城强度提升！", "ALL")
+        return False
+    if is_cap:
+        # 围城战：都城不再一战定胜负——围攻持续消耗，守方可突围/增援
+        sieges.append({
+            "id": secrets.token_hex(5), "attacker": c, "target_c": tc,
+            "city": target_city, "send_bing": send_bing, "send_liang": send_liang,
+            "atk": atk_s, "start": _now(), "end": _now() + SIEGE_SECS,
+            "last": _now(),
+        })
+        push_event(
+            f"🏰 {p['guohao']}·{c} 围攻 {tc} 都城【{target_city}】！"
+            f"{SIEGE_SECS:.0f} 秒内守防崩溃则破城——守方还可突围、增援或迁都。", "ALL")
+        return False
+
+    if atk_s > def_s:
+        p["bing"] = max(0, p["bing"] - int(send_bing * 0.1))
+        # 逐个击破：部队折损后带着余粮继续下一程
+        d["send_bing"] = int(send_bing * 0.9)
+        d["send_liang"] = int(send_liang * 0.9)
+        _capture_city(c, tc, target_city, is_cap)
+        return True
+    # 败方不能继续按原计划行军
+    p["bing"] = max(0, p["bing"] - int(send_bing * 0.5))
+    tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
+    push_event(f"🛡️ {tc} 守住【{target_city}】，击退 {c}！败军溃散，行程终止。", "ALL")
+    return False
+
+
+def _armed_pos(t, now):
+    """武装单位当前位置：追捕军走 cx/cz，其余沿 via 折线插值。"""
+    if t["kind"] == "chase":
+        return t["data"]["cx"], t["data"]["cz"]
+    return _task_pos(t, now)
+
+
+def update_encounters(now):
+    """行军遭遇战：100 米内的敌军自动开战（避战旗除外），败者行程终止。"""
+    changed = 0
+    armed = [t for t in pending
+             if t["kind"] in ("march", "chase") and not t["data"].get("avoid")]
+    for i in range(len(armed)):
+        for j in range(i + 1, len(armed)):
+            ta, tb = armed[i], armed[j]
+            ca, cb = ta["country"], tb["country"]
+            if ca == cb or protected_from(ca, cb):
+                continue
+            pa, pb = players.get(ca), players.get(cb)
+            if not pa or not pb or pa.get("eliminated") or pb.get("eliminated"):
+                continue
+            ax, az = _armed_pos(ta, now)
+            bx, bz = _armed_pos(tb, now)
+            if math.hypot(ax - bx, az - bz) > ENCOUNTER_UNITS:
+                continue
+            da, db = ta["data"], tb["data"]
+            sa = da["send_bing"] * (da["send_liang"] / 2.0) * wpn(pa)[1]
+            sb = db["send_bing"] * (db["send_liang"] / 2.0) * wpn(pb)[1]
+            if sa == sb:
+                sa += 1
+            win_t, lose_t = (ta, tb) if sa > sb else (tb, ta)
+            win_p, lose_p = (pa, pb) if sa > sb else (pb, pa)
+            wd, ld = win_t["data"], lose_t["data"]
+            lose_p["bing"] = max(0, lose_p["bing"] - int(ld["send_bing"] * 0.5))
+            win_p["bing"] = max(0, win_p["bing"] - int(wd["send_bing"] * 0.2))
+            wd["send_bing"] = int(wd["send_bing"] * 0.8)
+            wd["send_liang"] = int(wd["send_liang"] * 0.8)
+            if lose_t in pending:
+                pending.remove(lose_t)
+            push_event(
+                f"⚔️ 遭遇战！{win_t['country']} 与 {lose_t['country']} 的部队狭路相逢——"
+                f"{lose_t['country']} 溃败撤退，{win_t['country']} 折损后继续行军！", "ALL")
+            changed += 1
+            break
+        else:
+            continue
+        break
+    return changed
+
+
+def update_chases(now):
+    """追捕迁都队：每 tick 朝车队当前位置行军（走桥不飞水），追上则打首都。"""
+    changed = 0
+    for t in list(pending):
+        if t["kind"] != "chase":
+            continue
+        c, d = t["country"], t["data"]
+        p = players.get(c)
+        tgt = next((x for x in pending
+                    if x["id"] == d.get("target_task") and x["kind"] == "move_capital"), None)
+        if not p or p.get("eliminated") or not tgt:
+            if t in pending:
+                pending.remove(t)
+            if p and not p.get("eliminated"):
+                p["bing"] += d["send_bing"]
+                p["liang"] += d["send_liang"]
+                push_event(f"🏇 {p['guohao']}·{c} 的追捕军失去目标，撤回都城。", "ALL")
+            changed += 1
+            continue
+        tp = players.get(tgt["country"])
+        tx, tz = _task_pos(tgt, now)
+        if math.hypot(tx - d["cx"], tz - d["cz"]) <= ENCOUNTER_UNITS:
+            # 追上了：按打首都逻辑结算斩首
+            pending.remove(t)
+            pending.remove(tgt)
+            atk_s = d["send_bing"] * (d["send_liang"] / 2.0) * wpn(p)[1]
+            def_s = calc_def_score(tp, True, 2)
+            if atk_s > def_s:
+                push_event(f"🏇 {p['guohao']}·{c} 追上 {tgt['country']} 迁都队，斩首成功！", "ALL")
+                _capture_city(c, tgt["country"], tp["capital"], True)
+            else:
+                p["bing"] = max(0, p["bing"] - int(d["send_bing"] * 0.5))
+                push_event(f"🛡️ {tgt['country']} 迁都卫队击退 {c} 的追捕军，迁都继续。", "ALL")
+            changed += 1
+            continue
+        # 朝目标当前位置行军一步（途经桥，不能飞水面）
+        step = CHASE_SPEED * max(0.0, now - d.get("last", now))
+        d["last"] = now
+        route = analyze_route(d["cx"], d["cz"], tx, tz, use_bridges=True)
+        pts = route["path"]
+        rem = step
+        for i in range(1, len(pts)):
+            seg = math.hypot(pts[i]["x"] - d["cx"], pts[i]["z"] - d["cz"])
+            if rem <= seg or i == len(pts) - 1:
+                if seg > 0:
+                    f_ = min(1.0, rem / seg)
+                    d["cx"] += (pts[i]["x"] - d["cx"]) * f_
+                    d["cz"] += (pts[i]["z"] - d["cz"]) * f_
+                break
+            rem -= seg
+            d["cx"], d["cz"] = pts[i]["x"], pts[i]["z"]
+        changed += 1
+    return changed
+
+
+def update_abdications(now):
+    """禅让后 1 游戏天无人继位 → 该国直接灭亡。"""
+    changed = 0
+    for c, p in list(players.items()):
+        if p.get("abdicated") and not p.get("eliminated"):
+            p.setdefault("abdicated_at", now)   # 旧存档兼容：从本次起算
+            if now - p["abdicated_at"] >= GAME_DAY_SECS:
+                _eliminate_country(c, f"禅让逾一游戏日无人继位（指定人 {p.get('heir')} 未至）。")
+                changed += 1
+    return changed
 
 
 def _capture_city(c, tc, target_city, is_cap):
@@ -760,8 +953,9 @@ def _capture_city(c, tc, target_city, is_cap):
         check_next_day()
         update_era()
     else:
+        is_granary = target_city == (tp.get("granary") or tp.get("capital"))
         loot_g = int(money_value(tp) * 0.3)
-        loot_l = int(tp["liang"] * 0.3)
+        loot_l = int(tp["liang"] * (0.6 if is_granary else 0.3))  # 破粮仓城劫走六成粮
         pay_money(tp, loot_g)
         tp["liang"] -= loot_l
         tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.3))
@@ -770,9 +964,13 @@ def _capture_city(c, tc, target_city, is_cap):
         if target_city not in p["cities"]:
             p["cities"].append(target_city)
         p["city_positions"][target_city] = old_pos or {"x": 0, "z": 0}
+        if is_granary:
+            tp["granary"] = tp["capital"] if tp["capital"] in tp["cities"] else (tp["cities"][0] if tp["cities"] else None)
         earn_money(p, loot_g)
         p["liang"] += loot_l
-        push_event(f"🏆 {c} 攻下 {tc} 的【{target_city}】！", "ALL")
+        push_event(
+            f"🏆 {c} 攻下 {tc} 的【{target_city}】！" +
+            (f" 破粮仓劫得 {loot_l:,} 粮！" if is_granary else ""), "ALL")
         update_era()
 
 
@@ -866,6 +1064,15 @@ def update_mines(now):
             mines.remove(m)
             changed += 1
             continue
+        # 矿工途中搭桥：到点落图
+        for b in list(m.get("planned_bridges") or []):
+            if b.get("reveal_at", 1e18) <= now:
+                b.pop("reveal_at", None)
+                b.pop("frac", None)
+                if len(bridges) < MAX_BRIDGES:
+                    bridges.append(b)
+                m["planned_bridges"].remove(b)
+                changed += 1
         if m["phase"] == "travel":
             if now >= m["start"] + m["dur"]:
                 m["phase"] = "work"
@@ -987,7 +1194,8 @@ def _start_ticker():
             time.sleep(0.5)
             with lock:
                 n = (process_pending() + update_exploration(_now()) + update_mines(_now())
-                     + update_sieges(_now()) + check_next_day(_now()))
+                     + update_sieges(_now()) + check_next_day(_now())
+                     + update_encounters(_now()) + update_chases(_now()) + update_abdications(_now()))
                 update_era()
             if n:
                 save_state()
@@ -1203,6 +1411,7 @@ def register(name, guohao, country, title, old_tok=None):
             p2["name"] = name
             p2["title"] = title or p2["title"]   # 代号（称号）随新君主，可改
             p2["abdicated"] = False
+            p2["abdicated_at"] = None
             p2["heir"] = None
             # 新君继位：清掉旧主/其他残余 token，防止旧 token 控制已易主的国
             for t in [t for t, cn in tokens.items() if cn == c2]:
@@ -1237,7 +1446,7 @@ def register(name, guohao, country, title, old_tok=None):
         "bing": 6000, "sword": 7000, "horse": 6758,
         "liang": 100000, "ap": 20, "ready_next": False, "eliminated": False,
         "explored": {}, "exp_gen": 0, "wins": 0, "kills": 0, "ore": {"copper": 100},
-        "weapon": 1, "created": _now(),
+        "weapon": 1, "created": _now(), "granary": None,
         "allies": [],
     }
     tok = secrets.token_hex(16)
@@ -1274,6 +1483,7 @@ def action_abdicate(country, heir):
         return
     p["heir"] = heir
     p["abdicated"] = True
+    p["abdicated_at"] = _now()   # 1 游戏天无人继位则亡国
     # 视为下线：作废所有 token、移除活跃连接与在线记录
     for t in [t for t, cn in tokens.items() if cn == country]:
         online_channels.pop(t, None)
@@ -1575,7 +1785,8 @@ def action_build_bridge(country, x, z):
     push_event(f"🌉 {p['guohao']}·{country} 建成一座桥（{bx:.0f}, {bz:.0f}），耗 {BRIDGE_GOLD} 两。", "ALL")
 
 
-def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True, joint=False):
+def action_attack(country, target_c, target_city, send_bing, send_liang, use_bridges=True, joint=False,
+                  route=None, avoid=False):
     p = players[country]
     if p.get("abdicated"):
         push_event("❌ 已禅让大位，只能旁观。", country)
@@ -1630,12 +1841,20 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     src_pos = alloc_city_pos(country, src_city) if src_city else {"x": 0.0, "z": 0.0}
     dst_pos = dict(alloc_city_pos(target_c, target_city))
 
-    route = analyze_route(
-        src_pos["x"], src_pos["z"], dst_pos["x"], dst_pos["z"],
-        use_bridges=use_bridges, builder=country,
-    )
-    secs = route["dist"] * MARCH_PER_UNIT + route["bridge_secs"] + route["mountain_len"] * MOUNTAIN_PER_UNIT
-    secs = max(MARCH_MIN, min(MARCH_MAX, secs))
+    # 路线行军：途经点/城按顺序逐个击破。route = [{x,z,c,city}...]，末站为最终目标
+    stops = []
+    if isinstance(route, list):
+        for r in route[:12]:
+            try:
+                s_ = {"x": float(r["x"]), "z": float(r["z"])}
+            except (TypeError, ValueError, KeyError):
+                continue
+            rc, rct = (r.get("c") or "").strip(), (r.get("city") or "").strip()
+            if rc and rct and rc in players and rct in players[rc]["cities"] and rc != country:
+                s_["c"], s_["city"] = rc, rct
+            stops.append(s_)
+    if not stops or stops[-1].get("city") != target_city or stops[-1].get("c") != target_c:
+        stops.append({"x": dst_pos["x"], "z": dst_pos["z"], "c": target_c, "city": target_city})
 
     p["ap"] -= 1
     if joint:
@@ -1656,39 +1875,13 @@ def action_attack(country, target_c, target_city, send_bing, send_liang, use_bri
     else:
         p["liang"] -= send_liang
     p["created"] = 0        # 主动出击即失去新手保护
-    now = _now()
-    for pb_ in route["planned"]:
-        pb_["reveal_at"] = now + secs * pb_.get("frac", 1.0)
-    schedule("march", country, secs, {
-        "target_c": target_c, "target_city": target_city,
-        "send_bing": send_bing, "send_liang": send_liang,
-        "joint": members if joint else None,
-        "fromX": src_pos["x"], "fromZ": src_pos["z"],
-        "toX": dst_pos["x"], "toZ": dst_pos["z"],
-        "via": route["path"][1:-1],
-        "planned_bridges": route["planned"],
-    })
-
-    push_event(
-        f"⚔️ {p['guohao']}·{country} 率联军攻打 {target_c}【{target_city}】，"
-        f"行程 {route['dist']:.0f} 里{_route_note(route)}，约 {secs:.0f} 秒后接战！" if joint else
-        f"⚔️ {p['guohao']}·{country} 出兵攻打 {target_c}【{target_city}】，"
-        f"行程 {route['dist']:.0f} 里{_route_note(route)}，约 {secs:.0f} 秒后接战！",
-        "ALL",
-    )
-    push_march_trail(
-        country, src_city or country, src_pos,
-        target_c, target_city, dst_pos,
-        p.get("color", "#3b82f6"), secs,
-        via=route["path"][1:-1],
-    )
+    _schedule_march_leg(p, country, send_bing, send_liang,
+                        src_pos["x"], src_pos["z"], stops[0], stops[1:],
+                        avoid, members if joint else None, use_bridges)
 
 
-RAID_GOLD = 10  # 劫粮耗银
-
-
-def action_raid_convoy(country, task_id):
-    """劫敌方行军粮道：粮草飞速损耗，40-60% 士兵哗变反叛。"""
+def action_chase(country, task_id, send_bing, send_liang):
+    """派军追捕迁都队：朝车队当前位置行军（走桥不飞水），追上按打首都逻辑结算。"""
     p = players[country]
     if p.get("abdicated"):
         push_event("❌ 已禅让大位，只能旁观。", country)
@@ -1697,46 +1890,69 @@ def action_raid_convoy(country, task_id):
         push_event("❌ 请先定都——点你的城 →【设为都城】，定都后才能操作。", country)
         return
     if p.get("eliminated") or p["ap"] < 1:
-        push_event("❌ 当前无法劫粮。", country)
+        push_event("❌ 当前无法追捕。", country)
         return
-    if money_value(p) < RAID_GOLD:
-        push_event(f"❌ 钱不足，劫粮需 {RAID_GOLD} 铜板。", country)
+    tgt = next((t for t in pending if t["id"] == task_id and t["kind"] == "move_capital"), None)
+    if not tgt:
+        push_event("❌ 该迁都队已抵达或不存在。", country)
         return
-    t = next((x for x in pending if x["id"] == task_id and x["kind"] == "march"), None)
-    sg = None if t else next((s for s in sieges if s["id"] == task_id), None)
-    if not t and not sg:
-        push_event("❌ 该部队已不在行军途中。", country)
+    tc = tgt["country"]
+    if tc == country:
+        push_event("❌ 不能追捕自己的迁都队。", country)
         return
-    owner = t["country"] if t else sg["attacker"]
-    if owner == country:
-        push_event("❌ 不能劫己方粮道。", country)
-        return
-    pact = protected_from(country, owner)
+    pact = protected_from(country, tc)
     if pact:
-        push_event(f"❌ 与 {owner} 处于{pact}关系，不能劫粮。", country)
+        push_event(f"❌ 与 {tc} 处于{pact}关系，不能追捕。", country)
         return
-    if not is_online(owner):
-        push_event(f"❌ {owner} 不在线，无法劫粮。", country)
+    tp = players.get(tc)
+    if not tp or tp.get("eliminated"):
         return
-    if newbie_left(owner) > 0:
-        push_event(f"❌ {owner} 新手保护中，不可劫粮。", country)
+    if not is_online(tc):
+        push_event(f"❌ {tc} 不在线。", country)
         return
-    d = t["data"] if t else sg
-    liang_lost = int(d["send_liang"] * random.uniform(0.6, 0.85))
-    rebel = int(d["send_bing"] * random.uniform(0.4, 0.6))
-    d["send_liang"] = max(0, d["send_liang"] - liang_lost)
-    d["send_bing"] = max(0, d["send_bing"] - rebel)
-    if sg:
-        sg["atk"] = d["send_bing"] * (d["send_liang"] / 2.0)
+    if newbie_left(tc) > 0:
+        push_event(f"❌ {tc} 新手保护中。", country)
+        return
+    send_bing, send_liang = int(send_bing or 0), int(send_liang or 0)
+    if send_bing <= 0 or send_liang <= 0 or p["bing"] < send_bing or p["liang"] < send_liang:
+        push_event("❌ 追捕兵力或粮草不足。", country)
+        return
+    src_pos = p["city_positions"].get(p["capital"], {"x": 0.0, "z": 0.0})
+    tx, tz = _task_pos(tgt, _now())
+    p["bing"] -= send_bing
+    p["liang"] -= send_liang
     p["ap"] -= 1
-    pay_money(p, RAID_GOLD)
-    p["liang"] += int(liang_lost * 0.5)   # 劫回一半粮草
-    p["bing"] += int(rebel * 0.3)         # 三成叛军来投
+    p["created"] = 0
+    now = _now()
+    schedule("chase", country, max(60.0, tgt["finish"] - now + 120.0), {
+        "target_task": task_id, "send_bing": send_bing, "send_liang": send_liang,
+        "fromX": src_pos["x"], "fromZ": src_pos["z"],
+        "cx": src_pos["x"], "cz": src_pos["z"], "last": now,
+    })
     push_event(
-        f"🔥 {p['guohao']}·{country} 劫了 {owner} 的{'围城' if sg else '行军'}粮道！"
-        f"粮草 -{liang_lost:,}，{rebel:,} 士兵哗变反叛！",
-        "ALL",
-    )
+        f"🏇 {p['guohao']}·{country} 派军追捕 {tc} 的迁都队！"
+        f"兵 {send_bing:,} 粮 {send_liang:,}，追上即斩首。", "ALL")
+
+
+def action_set_granary(country, city):
+    """迁移粮食储备城：即时生效，耗 1 行动点（可在敌军行军途中迁）。"""
+    p = players[country]
+    if p.get("abdicated"):
+        push_event("❌ 已禅让大位，只能旁观。", country)
+        return
+    if p.get("eliminated") or p["ap"] < 1:
+        push_event("❌ 当前无法迁粮仓。", country)
+        return
+    city = (city or "").strip()
+    if city not in p["cities"] or city == (p.get("granary") or p.get("capital")):
+        push_event("❌ 城池无效或已是粮仓。", country)
+        return
+    p["ap"] -= 1
+    p["granary"] = city
+    push_event(f"🌾 {p['guohao']}·{country} 将粮食储备迁至【{city}】。", "ALL")
+
+
+RAID_GOLD = 10  # 劫粮耗银
 
 
 def action_breakout(country, send_bing, send_liang):
@@ -1805,12 +2021,18 @@ def action_send_miners(country, x, z, miners):
         return
     src_city = p["capital"] or (p["cities"][0] if p["cities"] else None)
     src_pos = p["city_positions"].get(src_city, {"x": 0.0, "z": 0.0}) if src_city else {"x": 0.0, "z": 0.0}
-    dist = math.hypot(fx - src_pos["x"], fz - src_pos["z"])
-    dur = max(8.0, min(200.0, dist * MOVE_PER_UNIT))
+    # 矿工不能飞水面：走桥或现场搭桥，翻山加时
+    route = analyze_route(src_pos["x"], src_pos["z"], fx, fz, use_bridges=True, builder=country)
+    dur = max(8.0, min(240.0, route["dist"] * MOVE_PER_UNIT + route["bridge_secs"]
+                       + route["mountain_len"] * MOUNTAIN_PER_UNIT))
+    now = _now()
+    for pb_ in route["planned"]:
+        pb_["reveal_at"] = now + dur * pb_.get("frac", 1.0)
     mult = MINE_MOUNTAIN_MULT if e >= 100 else 1
     mines.append({
         "id": secrets.token_hex(5), "country": country,
         "fromX": src_pos["x"], "fromZ": src_pos["z"], "x": round(fx, 2), "z": round(fz, 2),
+        "via": route["path"][1:-1], "planned_bridges": route["planned"],
         "miners": miners, "loot": {}, "phase": "travel",
         "start": _now(), "dur": dur, "mult": mult,
     })
@@ -2163,6 +2385,7 @@ def build_scene_nodes():
                 "title": info["title"],
                 "city": city,
                 "isCapital": city == info["capital"],
+                "isGranary": city == (info.get("granary") or info.get("capital")),
                 "lv": city_levels.get(city, 1),
                 "bing": info["bing"],
                 "color": color,
@@ -2235,6 +2458,21 @@ def build_state_payload(tok):
             "liang": d.get("send_liang"),
             "targetCity": d.get("target_city") or d.get("target"),
         })
+    # 追捕军：位置由 cx/cz 实时坐标下发
+    for t in pending:
+        if t["kind"] != "chase":
+            continue
+        d = t["data"]
+        info = players.get(t["country"], {})
+        convoys.append({
+            "id": t["id"], "kind": "chase", "country": t["country"],
+            "guohao": info.get("guohao", ""), "color": info.get("color", "#a855f7"),
+            "fromX": d.get("fromX", 0), "fromZ": d.get("fromZ", 0),
+            "toX": d.get("cx", 0), "toZ": d.get("cz", 0), "via": [],
+            "px": d.get("cx"), "pz": d.get("cz"),
+            "start": t["start"], "dur": t["finish"] - t["start"],
+            "bing": d.get("send_bing"), "liang": d.get("send_liang"), "targetCity": "追捕",
+        })
     mines_out = []
     sieges_out = []
     for s in sieges:
@@ -2260,6 +2498,7 @@ def build_state_payload(tok):
             "id": m["id"], "country": m["country"], "guohao": info.get("guohao", ""),
             "color": info.get("color", "#f59e0b"),
             "fromX": m["fromX"], "fromZ": m["fromZ"], "x": m["x"], "z": m["z"],
+            "via": m.get("via", []),
             "phase": m["phase"], "miners": m["miners"],
             "start": m["start"], "dur": m["dur"], "workSecs": MINE_WORK_SECS,
             "workEnd": m.get("work_end"), "lootTotal": sum(m["loot"].values()),
@@ -2316,6 +2555,7 @@ def build_state_payload(tok):
             "ap": p["ap"],
             "eliminated": bool(p.get("eliminated")),
             "capital": p["capital"] or "未定都",
+            "granary": p.get("granary") or p.get("capital") or "未定",
             "bing": p["bing"],
             "money": money_value(p),
             "liang": p["liang"],

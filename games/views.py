@@ -318,11 +318,19 @@ def sandbox_api_action(request):
                     int(body.get('send_liang', 0)),
                     use_bridges=bool(body.get('use_bridges', True)),
                     joint=bool(body.get('joint', False)),
+                    route=body.get('route'),
+                    avoid=bool(body.get('avoid', False)),
                 )
             except (ValueError, TypeError):
                 pass
-        elif act == 'raid':
-            sandbox.action_raid_convoy(c, str(body.get('task_id', '')))
+        elif act == 'chase':
+            try:
+                sandbox.action_chase(c, str(body.get('task_id', '')),
+                                     int(body.get('send_bing', 0)), int(body.get('send_liang', 0)))
+            except (ValueError, TypeError):
+                pass
+        elif act == 'set_granary':
+            sandbox.action_set_granary(c, str(body.get('target_city', '')))
         elif act == 'mine':
             try:
                 sandbox.action_send_miners(c, body.get('x'), body.get('z'), int(body.get('miners', 0)))
