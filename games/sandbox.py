@@ -1235,8 +1235,12 @@ def _city_income(city, pos, lv):
 
 def check_next_day(now=None):
     """时钟驱动的日更：跨过游戏午夜 → 行动点回满 + 各城产粮。返回变化数。"""
-    global day
+    global day, day0
     now = _now() if now is None else now
+    if not day0 or day0 > now:
+        # 旧存档无 day0（或被写坏）：按当前天数回推纪元起点
+        day0 = now - (day - 1) * GAME_DAY_SECS
+        return 0
     nd = int((now - day0) / GAME_DAY_SECS) + 1
     if nd <= day:
         return 0
