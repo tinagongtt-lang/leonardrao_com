@@ -478,12 +478,12 @@ let cityHitboxes = [];
 let convoyHitboxes = [];
 let bridgeHitboxes = [];
 
-function hidePops() {
+function hidePops(keepRoute) {
   ["pop-build", "pop-own", "pop-breakout", "pop-enemy", "pop-supply", "pop-scout", "pop-bridge", "pop-raid", "pop-del-bridge", "pop-board", "pop-diplo", "pop-gift", "pop-history", "pop-offer", "pop-abdicate", "pop-mine", "pop-mine-own", "pop-mine-raid", "pop-ore"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.style.display = "none";
   });
-  attackRoute = [];
+  if (!keepRoute) attackRoute = [];
 }
 
 function updateRouteLabel() {
@@ -499,7 +499,7 @@ function clearRoute() {
 }
 
 function placePop(popId, x, y) {
-  hidePops();
+  hidePops(true);   // 开新弹窗不清行军路线（攻击弹窗途中加点）
   const el = document.getElementById(popId);
   if (!el) return;
   const maxX = Math.max(12, window.innerWidth - 360);
@@ -3193,6 +3193,30 @@ async function sync() {
 })();
 
 if (!SANDBOX_CAN_RESET) { const b = document.getElementById("btn-reset"); if (b) b.style.display = "none"; }
+
+// 所有弹窗可拖动：按住标题栏拖动，免得挡住地图
+document.querySelectorAll(".canvas-pop").forEach(pop => {
+  const handle = pop.querySelector(".pop-title") || pop;
+  handle.style.cursor = "move";
+  handle.style.userSelect = "none";
+  let sx = 0, sy = 0, ox = 0, oy = 0, dragging2 = false;
+  handle.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button,input,select,textarea,label,a")) return;
+    const r = pop.getBoundingClientRect();
+    sx = e.clientX; sy = e.clientY; ox = r.left; oy = r.top;
+    dragging2 = true;
+    handle.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  handle.addEventListener("pointermove", (e) => {
+    if (!dragging2) return;
+    pop.style.left = Math.max(4, Math.min(window.innerWidth - 40, ox + e.clientX - sx)) + "px";
+    pop.style.top = Math.max(4, Math.min(window.innerHeight - 30, oy + e.clientY - sy)) + "px";
+  });
+  handle.addEventListener("pointerup", () => { dragging2 = false; });
+  handle.addEventListener("pointercancel", () => { dragging2 = false; });
+});
+
 connectWS();
 setInterval(() => {
   if (state && ((state.trails && state.trails.length) || (state.convoys && state.convoys.length))) render25D();
