@@ -44,6 +44,7 @@ BRIDGE_SEC_PER_M = 0.5   # 逢水搭桥：每米 0.5 秒
 MOUNTAIN_PER_UNIT = 3.0  # 翻山每里额外耗时
 BRIDGE_GOLD = 30         # 提前造桥耗银
 ENCOUNTER_UNITS = 100.0 / METERS_PER_UNIT  # 行军遭遇战触发距离（100 米）
+CITY_BLOCK_UNITS = 30.0 / METERS_PER_UNIT  # 撞上敌城拦截距离（30 米）
 CHASE_SPEED = 1.0 / MOVE_PER_UNIT          # 追捕速度 = 迁都车队同速（单位/秒）
 MAX_BRIDGES = 200
 
@@ -867,7 +868,7 @@ def update_city_blocks(now):
             if oc == c or op.get("eliminated") or protected_from(c, oc):
                 continue
             for city, pos in op["city_positions"].items():
-                if math.hypot(pos["x"] - px, pos["z"] - pz) <= ENCOUNTER_UNITS:
+                if math.hypot(pos["x"] - px, pos["z"] - pz) <= CITY_BLOCK_UNITS:
                     hit = (oc, city)
                     break
             if hit:
