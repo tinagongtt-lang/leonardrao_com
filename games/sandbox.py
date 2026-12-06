@@ -879,7 +879,7 @@ def update_chases(now):
             def_s = calc_def_score(tp, True, 2)
             if atk_s > def_s:
                 push_event(f"🏇 {p['guohao']}·{c} 追上 {tgt['country']} 迁都队，斩首成功！", "ALL")
-                _capture_city(c, tgt["country"], tp["capital"], True)
+                _capture_city(c, tgt["country"], tp["capital"], True, extra_bing=d["send_bing"])
             else:
                 p["bing"] = max(0, p["bing"] - int(d["send_bing"] * 0.5))
                 push_event(f"🛡️ {tgt['country']} 迁都卫队击退 {c} 的追捕军，迁都继续。", "ALL")
@@ -917,8 +917,9 @@ def update_abdications(now):
     return changed
 
 
-def _capture_city(c, tc, target_city, is_cap):
-    """攻城胜利结算：普通城转易主+掠夺三成；都城则灭国。"""
+def _capture_city(c, tc, target_city, is_cap, extra_bing=0):
+    """攻城胜利结算：普通城转易主+掠夺三成；都城则灭国。
+    extra_bing：攻城存活部队转占领军并入胜者（破城时守军常被磨光）。"""
     p, tp = players[c], players[tc]
     p["wins"] = p.get("wins", 0) + 1
     if is_cap:
@@ -936,9 +937,9 @@ def _capture_city(c, tc, target_city, is_cap):
         pore = p.setdefault("ore", {})
         for k, v in tore.items():
             pore[k] = pore.get(k, 0) + v
-        p["bing"] += tp["bing"]
+        p["bing"] += tp["bing"] + int(extra_bing or 0)
         p["liang"] += tp["liang"]
-        loot_note = f"缴获 {tp['bing']:,} 兵、{tp['liang']:,} 粮、全部钱物"
+        loot_note = f"缴获 {tp['bing']:,} 残兵 + {int(extra_bing or 0):,} 攻城占领军、{tp['liang']:,} 粮、全部钱物"
         tp.update({
             "ore": {}, "liang": 0, "bing": 0,
             "cities": [], "city_positions": {}, "capital": None,
@@ -1039,7 +1040,7 @@ def update_sieges(now):
         if s["atk"] <= 0 or def_s <= 0:
             sieges.remove(s)
             if def_s <= 0:
-                _capture_city(c, tc, city, True)
+                _capture_city(c, tc, city, True, extra_bing=s["send_bing"])
             else:
                 push_event(f"🛡️ {tc} 都城【{city}】瓦解了 {c} 的围攻！", "ALL")
             changed += 1
@@ -1047,7 +1048,7 @@ def update_sieges(now):
         if now >= s["end"]:
             sieges.remove(s)
             if s["atk"] > def_s:
-                _capture_city(c, tc, city, True)
+                _capture_city(c, tc, city, True, extra_bing=s["send_bing"])
             else:
                 tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.05))
                 push_event(f"🛡️ {tc} 都城【{city}】击退围攻，{c} 攻城部队溃散撤回！", "ALL")
