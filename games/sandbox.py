@@ -850,6 +850,57 @@ def update_encounters(now):
     return changed
 
 
+def update_city_blocks(now):
+    """行军/追捕途中撞上敌城（100米内）必须先击破才能继续前进。"""
+    changed = 0
+    for t in list(pending):
+        if t["kind"] not in ("march", "chase"):
+            continue
+        c, d = t["country"], t["data"]
+        p = players.get(c)
+        if not p or p.get("eliminated"):
+            continue
+        px, pz = _armed_pos(t, now)
+        # 找 100 米内的敌对城池（同盟/停战国不算）
+        hit = None
+        for oc, op in players.items():
+            if oc == c or op.get("eliminated") or protected_from(c, oc):
+                continue
+            for city, pos in op["city_positions"].items():
+                if math.hypot(pos["x"] - px, pos["z"] - pz) <= ENCOUNTER_UNITS:
+                    hit = (oc, city)
+                    break
+            if hit:
+                break
+        if not hit:
+            continue
+        oc, city = hit
+        push_event(
+            f"🚧 {p['guohao']}·{c} 的行军撞上 {oc} 的【{city}】，必须先击破才能通过！", "ALL")
+        if t["kind"] == "chase":
+            # 追捕军被敌城拦下：打赢拆城继续追，打输撤退
+            tp = players[oc]
+            atk_s = d["send_bing"] * (d["send_liang"] / 2.0) * wpn(p)[1]
+            def_s = calc_def_score(tp, city == tp.get("capital"), city_levels.get(city, 1))
+            if atk_s > def_s:
+                d["send_bing"] = int(d["send_bing"] * 0.9)
+                d["send_liang"] = int(d["send_liang"] * 0.9)
+                _capture_city(c, oc, city, False)
+            else:
+                if t in pending:
+                    pending.remove(t)
+                p["bing"] = max(0, p["bing"] - int(d["send_bing"] * 0.5))
+                tp["bing"] = max(0, tp["bing"] - int(tp["bing"] * 0.1))
+                push_event(f"🛡️ {oc}【{city}】拦下 {c} 的追捕军，追捕失败撤回。", "ALL")
+        else:
+            survived = _march_battle(c, p, d, oc, city)
+            if not survived:
+                if t in pending:
+                    pending.remove(t)
+        changed += 1
+    return changed
+
+
 def update_chases(now):
     """追捕迁都队：每 tick 朝车队当前位置行军（走桥不飞水），追上则打首都。"""
     changed = 0
@@ -1196,7 +1247,8 @@ def _start_ticker():
             with lock:
                 n = (process_pending() + update_exploration(_now()) + update_mines(_now())
                      + update_sieges(_now()) + check_next_day(_now())
-                     + update_encounters(_now()) + update_chases(_now()) + update_abdications(_now()))
+                     + update_encounters(_now()) + update_chases(_now()) + update_abdications(_now())
+                     + update_city_blocks(_now()))
                 update_era()
             if n:
                 save_state()
