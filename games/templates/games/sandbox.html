@@ -988,6 +988,7 @@ function confirmAttack() {
   const sb = parseInt(document.getElementById("inp-atk-bing").value || "0", 10);
   const sl = parseInt(document.getElementById("inp-atk-liang").value || "0", 10);
   const target = pickedEnemy;
+  const route = attackRoute.map(s => ({ x: s.x, z: s.z, c: s.c || "", city: s.city || "" }));
   addFx(target.x, target.z, "burst", { color: "#f87171", dur: 2 });
   addFx(target.x, target.z, "float", { txt: "⚔ 进军", color: "#f87171" });
   pickedEnemy = null;
@@ -1000,7 +1001,7 @@ function confirmAttack() {
     use_bridges: !document.getElementById("chk-self-bridge").checked,
     joint: document.getElementById("chk-joint").checked,
     avoid: document.getElementById("chk-avoid").checked,
-    route: attackRoute.map(s => ({ x: s.x, z: s.z, c: s.c || "", city: s.city || "" }))
+    route: route
   });
 }
 
