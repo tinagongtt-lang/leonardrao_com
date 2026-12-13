@@ -27,6 +27,10 @@ def sudoku(request):
     return render(request, 'games/sudoku.html')
 
 
+def crazy_stj(request):
+    return render(request, 'games/crazy_stj.html')
+
+
 def minesweeper(request):
     return render(request, 'games/minesweeper.html')
 
