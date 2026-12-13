@@ -1,0 +1,16 @@
+[Unit]
+Description=Sha Tau Kok multiplayer relay
+After=network.target
+
+[Service]
+WorkingDirectory=%h/leonardrao_com/deploy/stj-relay
+Environment=PORT=8787
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node relay.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

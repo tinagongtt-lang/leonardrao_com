@@ -1,0 +1,9 @@
+{
+  "name": "stj-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sha Tau Kok multiplayer WebSocket relay",
+  "main": "relay.js",
+  "scripts": { "start": "node relay.js" },
+  "dependencies": { "ws": "8.18.0" }
+}
