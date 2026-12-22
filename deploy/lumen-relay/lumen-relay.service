@@ -1,0 +1,16 @@
+[Unit]
+Description=Lumen 3D Logic multiplayer relay
+After=network.target
+
+[Service]
+WorkingDirectory=%h/leonardrao_com/deploy/lumen-relay
+Environment=PORT=8080
+Environment=HOST=127.0.0.1
+ExecStart=/usr/bin/node relay.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
