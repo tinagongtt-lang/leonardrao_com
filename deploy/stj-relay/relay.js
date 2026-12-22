@@ -39,17 +39,17 @@ const handler = (req, res) => {
   }
   res.writeHead(404); res.end();
 };
-const server = process.env.CERT
-  ? https.createServer({ cert: fs.readFileSync(process.env.CERT), key: fs.readFileSync(process.env.KEY) }, handler)
-  : http.createServer(handler);
 const okOrigin = req => {
   if (!ALLOWED_ORIGINS.length) return true;
   const o = req.headers.origin;
   if (!o) return true;                       // native clients send no Origin
   try { return ALLOWED_ORIGINS.includes(new URL(o).hostname.toLowerCase()); } catch { return false; }
 };
+// 可挂载：attach 到已有 http.Server（路径 /ws），也可独立运行（见文件底部）
+// noServer 模式 + 手动按路径分发：与其它 WS 服务（如 /relay）共用端口互不干扰
+function attachStjRelay(server) {
 const wss = new WebSocketServer({
-  server, path: '/ws', maxPayload: MAX_MSG,
+  noServer: true, maxPayload: MAX_MSG,
   verifyClient: ({ req }, cb) => {
     const ip = req.socket.remoteAddress;
     if (!okOrigin(req)) return cb(false, 403, 'origin denied');
@@ -65,6 +65,12 @@ const clean = (s, n) => String(s || '').replace(/[\u0000-\u001f<>]/g, '').trim()
 const send = (ws, o) => { if (ws.readyState === 1) ws.send(typeof o === 'string' ? o : JSON.stringify(o)); };
 const cast = (room, o, except) => { const s = JSON.stringify(o); for (const p of room.peers.values()) if (p !== except) send(p.ws, s); };
 const log = (...a) => console.log(new Date().toISOString(), ...a);
+
+server.on('upgrade', (req, socket, head) => {
+  const path = new URL(req.url || '/', 'http://x').pathname;
+  if (path !== '/ws' && !path.startsWith('/ws/')) return;   // 不是本服务的路径，交给其它监听者
+  wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws, req));
+});
 
 function joinRoom(p, rn) {
   const room = rooms.get(rn) || { peers: new Map(), events: [] };
@@ -170,4 +176,15 @@ wss.on('connection', (ws, req) => {
 setInterval(() => { for (const [ws, p] of peers) { if ((p.miss = (p.miss || 0) + 1) > 4 || Date.now() - (p.last || p.t0) > 120000) { ws.terminate(); continue; } ws.ping(); } }, 10000);
 // prune joinHits so it can't grow unboundedly
 setInterval(() => { const now = Date.now(); for (const [ip, hits] of joinHits) { const live = hits.filter(t => now - t < JOIN_WINDOW); if (live.length) joinHits.set(ip, live); else joinHits.delete(ip); } }, 60000).unref();
-server.listen(PORT, HOST, () => log(`stj relay on ${process.env.CERT ? 'wss' : 'ws'}://${HOST}:${PORT}/ws`));
+return wss;
+}
+module.exports = { attachStjRelay };
+
+// 独立运行：node relay.js
+if (require.main === module) {
+  const server = process.env.CERT
+    ? https.createServer({ cert: fs.readFileSync(process.env.CERT), key: fs.readFileSync(process.env.KEY) }, handler)
+    : http.createServer(handler);
+  attachStjRelay(server);
+  server.listen(PORT, HOST, () => log(`stj relay on ${process.env.CERT ? 'wss' : 'ws'}://${HOST}:${PORT}/ws`));
+}

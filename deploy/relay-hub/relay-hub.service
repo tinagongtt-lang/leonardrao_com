@@ -1,0 +1,16 @@
+[Unit]
+Description=Game multiplayer relay hub (stj /ws + lumen /relay)
+After=network.target
+
+[Service]
+WorkingDirectory=%h/leonardrao_com/deploy/relay-hub
+Environment=PORT=8787
+Environment=HOST=0.0.0.0
+ExecStart=/usr/bin/node relay-hub.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target
