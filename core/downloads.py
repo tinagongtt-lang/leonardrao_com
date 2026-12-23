@@ -95,7 +95,22 @@ def download_file(request, slug, fname):
         length = end - start + 1
         f = open(path, 'rb')
         f.seek(start)
-        resp = FileResponse(f, status=206, content_type=ctype)
+
+        class _Limited:
+            def __init__(self, fh, n):
+                self.fh, self.left = fh, n
+            def read(self, size=-1):
+                if self.left <= 0:
+                    return b''
+                if size is None or size < 0 or size > self.left:
+                    size = self.left
+                d = self.fh.read(size)
+                self.left -= len(d)
+                return d
+            def close(self):
+                self.fh.close()
+
+        resp = FileResponse(_Limited(f, length), status=206, content_type=ctype)
         resp['Content-Range'] = f'bytes {start}-{end}/{size}'
         resp['Content-Length'] = length
         for k, v in headers.items():
