@@ -16,4 +16,4 @@ media/
 .idea/
 *.mo
 node_modules/
-downloads/
+/downloads/
